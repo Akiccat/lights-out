@@ -1,0 +1,27 @@
+# Build products
+**/bin/
+**/obj/
+artifacts/
+dist/
+
+# Private build tools and package caches
+.dotnet/
+.nuget/
+.tools/
+
+# Editors
+.vs/
+.idea/
+*.user
+*.suo
+
+# Local app state
+*.log
+logs/
+local/
+config.local.json
+session*.json
+
+# OS files
+Thumbs.db
+Desktop.ini
