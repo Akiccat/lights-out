@@ -1,0 +1,89 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO.Pipes;
+using System.Text.Json;
+using LightsOut.Core;
+
+namespace LightsOut.App;
+
+internal static class HostClient
+{
+    private static string HostExecutable
+    {
+        get
+        {
+            var candidates = new[]
+            {
+                Path.Combine(AppContext.BaseDirectory, "host", "LightsOut.Host.exe"),
+                Path.Combine(ProductPaths.Root, "src", "LightsOut.Host", "bin", "Release", "net10.0-windows", "win-x64", "LightsOut.Host.exe")
+            };
+            return candidates.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("找不到 LightsOut.Host.exe，请完整解压便携包。");
+        }
+    }
+
+    private static ProcessStartInfo StartInfo(IEnumerable<string> args)
+    {
+        var start = new ProcessStartInfo(HostExecutable) { UseShellExecute = false, CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = AppContext.BaseDirectory };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    public static async Task<OperationResult> ApplyAsync(WindowInfo game, DisplayInfo display, LayoutRequest layout, bool shrink, bool clip)
+    {
+        var token = Guid.NewGuid().ToString("N");
+        using var server = new NamedPipeServerStream("LightsOut.Start." + token, PipeDirection.In, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        var id = game.Identity;
+        string[] alignments = ["top-left","top","top-right","left","center","right","bottom-left","bottom","bottom-right"];
+        var args = new List<string> { "__ui", token, "apply", "--windowed", "--blackout", "--hwnd", $"0x{id.Handle:X}",
+            "--pid", id.ProcessId.ToString(CultureInfo.InvariantCulture), "--started", id.ProcessStartUtcTicks.ToString(CultureInfo.InvariantCulture),
+            "--display", display.DeviceName, "--preset", layout.Preset.ToString().ToLowerInvariant(),
+            "--align", alignments[(int)layout.Alignment], "--panel-inches", layout.PanelDiagonalInches.ToString("R", CultureInfo.InvariantCulture) };
+        if (layout.Preset == Preset.Custom)
+            args.AddRange(["--width", layout.Width!.Value.ToString(CultureInfo.InvariantCulture), "--height", layout.Height!.Value.ToString(CultureInfo.InvariantCulture)]);
+        if (clip) args.Add("--clip");
+        if (shrink) args.Add("--shrink");
+        using var process = Process.Start(StartInfo(args)) ?? throw new IOException("无法启动窗口管理程序。");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(70));
+        try
+        {
+            var connect = server.WaitForConnectionAsync(timeout.Token);
+            var exit = process.WaitForExitAsync(timeout.Token);
+            await Task.WhenAny(connect, exit);
+            if (!connect.IsCompletedSuccessfully && process.HasExited)
+                throw new IOException($"Host 启动失败（{process.ExitCode}），请检查解压目录是否可写。");
+            await connect;
+            using var reader = new StreamReader(server);
+            var message = await reader.ReadLineAsync(timeout.Token);
+            return JsonSerializer.Deserialize<OperationResult>(message ?? throw new IOException("窗口管理程序已退出。"))
+                ?? throw new IOException("无法读取布局结果。");
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited) process.Kill(); // Its independent guardian owns rollback.
+            throw new TimeoutException("等待窗口管理程序超时，已中止会话并交由恢复组件处理。");
+        }
+    }
+
+    public static Guid? PendingRecovery()
+    {
+        var records = Path.Combine(SessionConnection.DataDirectory, "sessions");
+        if (!Directory.Exists(records)) return null;
+        foreach (var path in Directory.EnumerateFiles(records, "*.json"))
+            if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out var id)) return id;
+        return null;
+    }
+
+    public static async Task<string> RecoverAsync(Guid id)
+    {
+        var start = StartInfo(["recover", "--session", id.ToString("N")]);
+        start.RedirectStandardError = start.RedirectStandardOutput = true;
+        start.StandardOutputEncoding = start.StandardErrorEncoding = System.Text.Encoding.UTF8;
+        using var process = Process.Start(start) ?? throw new IOException("无法启动恢复组件。");
+        var output = process.StandardOutput.ReadToEndAsync();
+        var error = process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        return (await output + await error).Trim();
+    }
+}

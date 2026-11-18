@@ -18,7 +18,8 @@ public static class ProductPaths
     {
         for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory is not null; directory = directory.Parent)
         {
-            if (File.Exists(Path.Combine(directory.FullName, "LightsOut.slnx"))) return directory.FullName;
+            if (File.Exists(Path.Combine(directory.FullName, "LightsOut.portable"))
+                || File.Exists(Path.Combine(directory.FullName, "LightsOut.slnx"))) return directory.FullName;
         }
         return AppContext.BaseDirectory;
     }
