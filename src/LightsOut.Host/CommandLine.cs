@@ -22,7 +22,7 @@ internal sealed class CommandLine
                 : throw new ArgumentException($"--{key} 缺少参数值。");
             if (!values.TryAdd(key, value)) throw new ArgumentException($"重复参数：--{key}");
         }
-        string[] layout = ["display", "preset", "width", "height", "align", "panel-inches", "target-inches"];
+        string[] layout = ["display", "preset", "width", "height", "align", "panel-inches", "target-inches", "ratio"];
         string[] allowed = Command switch
         {
             "help" or "--help" or "-h" or "restore" or "status" => [],
@@ -72,7 +72,10 @@ internal sealed class CommandLine
             "overwatch" => Preset.Overwatch,
             "ff14" => Preset.Ff14,
             "custom" => Preset.Custom,
-            _ => throw new ArgumentException("预设只能是 overwatch、ff14 或 custom。")
+            "diagonal" => Preset.Diagonal,
+            "fit" => Preset.Fit,
+            "exactfit" => Preset.ExactFit,
+            _ => throw new ArgumentException("尺寸方式支持 diagonal、fit、exactfit、custom，以及 overwatch、ff14。")
         };
         if (preset != Preset.Custom && (Has("width") || Has("height")))
             throw new ArgumentException("固定像素宽高应使用 --preset custom。");
@@ -84,7 +87,8 @@ internal sealed class CommandLine
             _ => throw new ArgumentException("对齐只支持 top-left/top/top-right/left/center/right/bottom-left/bottom/bottom-right。")
         };
         return new LayoutRequest(preset, alignment, Has("width") ? Integer("width") : null,
-            Has("height") ? Integer("height") : null, Number("panel-inches", 31.5), Number("target-inches", 24));
+            Has("height") ? Integer("height") : null, Number("panel-inches", 31.5), Number("target-inches", 24),
+            Has("ratio") ? AspectRatio.Parse(Require("ratio")) : null);
     }
 
     private double Number(string name, double fallback) => !Has(name) ? fallback

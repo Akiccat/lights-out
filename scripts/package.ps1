@@ -9,7 +9,8 @@ try {
     & $sdk restore LightsOut.slnx --configfile NuGet.Config --locked-mode -p:Platform=x64
     if ($LASTEXITCODE) { throw 'Locked restore failed.' }
 
-    $release = 'LightsOut-0.1.0-win-x64'
+    $version = ([xml](Get-Content -LiteralPath 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+    $release = "LightsOut-$version-win-x64"
     $dist = Join-Path $projectRoot 'dist'
     New-Item -ItemType Directory -Force -Path $dist | Out-Null
     $destination = Join-Path $dist $release
@@ -29,10 +30,10 @@ try {
     $launcherCompiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     & $launcherCompiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /win32icon:assets\LightsOut.ico "/out:$stage\LightsOut.exe" scripts\PortableLauncher.cs
     if ($LASTEXITCODE) { throw 'Launcher compilation failed.' }
-    [IO.File]::WriteAllText((Join-Path $stage 'LightsOut.portable'), "0.1.0")
+    [IO.File]::WriteAllText((Join-Path $stage 'LightsOut.portable'), $version)
     Copy-Item -LiteralPath 'docs\portable.md' -Destination (Join-Path $stage '使用说明.md')
 
-    foreach ($required in @('LightsOut.exe','app\LightsOut.App.exe','app\Microsoft.ui.xaml.dll','app\resources.pri','app\App.xbf','app\MainWindow.xbf','app\coreclr.dll','app\LightsOut.Host.exe','app\LightsOut.Host.deps.json','app\LightsOut.App.deps.json')) {
+    foreach ($required in @('LightsOut.exe','app\LightsOut.App.exe','app\size-presets.json','app\Microsoft.ui.xaml.dll','app\resources.pri','app\App.xbf','app\MainWindow.xbf','app\coreclr.dll','app\LightsOut.Host.exe','app\LightsOut.Host.deps.json','app\LightsOut.App.deps.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) { throw "Missing release component: $required" }
     }
     $verifiedStage = (Resolve-Path -LiteralPath $stage).Path

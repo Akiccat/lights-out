@@ -19,7 +19,30 @@ public enum Alignment
     BottomLeft, Bottom, BottomRight
 }
 
-public enum Preset { Overwatch, Ff14, Custom }
+public enum Preset { Overwatch, Ff14, Custom, Diagonal, Fit, ExactFit }
+
+public readonly record struct AspectRatio(int Width, int Height)
+{
+    public static AspectRatio Parse(string text)
+    {
+        var parts = text.Replace('：', ':').Split(':', StringSplitOptions.TrimEntries);
+        if (parts.Length != 2 || !int.TryParse(parts[0], out var w) || !int.TryParse(parts[1], out var h) || w <= 0 || h <= 0)
+            throw new ArgumentException("宽高比请填写两个正整数，例如 16:10。");
+        return new(w, h);
+    }
+
+    public AspectRatio Reduced()
+    {
+        if (Width <= 0 || Height <= 0) throw new ArgumentException("宽高比必须大于零。");
+        int a = Width, b = Height;
+        while (b != 0) (a, b) = (b, a % b);
+        return new(Width / a, Height / a);
+    }
+
+    public int HeightFor(int width) => checked((int)(((long)width * Height + Width / 2) / Width));
+    public int WidthFor(int height) => checked((int)(((long)height * Width + Height / 2) / Height));
+    public override string ToString() => $"{Width}:{Height}";
+}
 
 public sealed record LayoutRequest(
     Preset Preset,
@@ -27,7 +50,8 @@ public sealed record LayoutRequest(
     int? Width = null,
     int? Height = null,
     double PanelDiagonalInches = 31.5,
-    double TargetDiagonalInches = 24);
+    double TargetDiagonalInches = 24,
+    AspectRatio? Ratio = null);
 
 public sealed record LayoutPlan(PixelRect ClientArea, double EstimatedDiagonalInches,
     double EstimatedWidthCm, double EstimatedHeightCm, string AspectLabel);
@@ -49,32 +73,43 @@ public static class LayoutCalculator
         var monitorDiagonalPixels = Math.Sqrt((double)monitor.Width * monitor.Width
                                               + (double)monitor.Height * monitor.Height);
         var pixelsPerInch = monitorDiagonalPixels / request.PanelDiagonalInches;
+        var selectedRatio = request.Ratio ?? (request.Preset is Preset.Ff14 or Preset.Fit or Preset.ExactFit
+            ? new AspectRatio(21, 9) : new AspectRatio(16, 9));
+        var ratio = selectedRatio.Reduced();
         PixelSize size;
         string aspect;
         switch (request.Preset)
         {
             case Preset.Overwatch:
-                // A multiple of (16, 9) preserves the aspect ratio even with odd heights.
-                var units = Math.Round(request.TargetDiagonalInches * pixelsPerInch / Math.Sqrt(337),
+            case Preset.Diagonal:
+                var unitDiagonal = Math.Sqrt((double)ratio.Width * ratio.Width + (double)ratio.Height * ratio.Height);
+                var units = Math.Round(request.TargetDiagonalInches * pixelsPerInch / unitDiagonal,
                     MidpointRounding.AwayFromZero);
-                if (units < 1 || units > int.MaxValue / 16)
-                    throw new ArgumentException("目标英寸无法转换为有效的 16:9 区域。");
-                size = new PixelSize(checked((int)units * 16), checked((int)units * 9));
-                aspect = "16:9";
+                if (!double.IsFinite(units) || units < 1 || units > int.MaxValue / Math.Max(ratio.Width, ratio.Height))
+                    throw new ArgumentException($"目标英寸无法转换为有效的 {selectedRatio} 区域。");
+                size = new((int)units * ratio.Width, (int)units * ratio.Height);
+                aspect = selectedRatio.ToString();
                 break;
             case Preset.Ff14:
-                // Use full width when possible; also support monitors wider than 7:3.
-                var width = Math.Min(monitor.Width, (int)Math.Min(int.MaxValue,
-                    Math.Floor(monitor.Height * (7d / 3))));
-                var height = checked((int)Math.Round(width * (3d / 7), MidpointRounding.AwayFromZero));
-                size = new PixelSize(width, height);
-                aspect = "近 21:9";
+            case Preset.Fit:
+                size = (long)monitor.Width * ratio.Height <= (long)monitor.Height * ratio.Width
+                    ? new(monitor.Width, ratio.HeightFor(monitor.Width))
+                    : new(ratio.WidthFor(monitor.Height), monitor.Height);
+                aspect = $"近 {selectedRatio}";
+                break;
+            case Preset.ExactFit:
+                var multiple = Math.Min(monitor.Width / ratio.Width, monitor.Height / ratio.Height);
+                size = new(multiple * ratio.Width, multiple * ratio.Height);
+                aspect = $"精确 {selectedRatio}";
                 break;
             case Preset.Custom:
                 if (request.Width is null || request.Height is null)
                     throw new ArgumentException("自定义尺寸需要同时指定宽和高。");
                 size = new PixelSize(request.Width.Value, request.Height.Value);
-                aspect = "自定义";
+                if (request.Ratio != null && size.Width > 0 && size.Height > 0 &&
+                    ratio.HeightFor(size.Width) != size.Height && ratio.WidthFor(size.Height) != size.Width)
+                    throw new ArgumentException($"像素尺寸与所选比例 {selectedRatio} 不符。");
+                aspect = request.Ratio == null ? "自由比例" : $"约 {selectedRatio}";
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(request));

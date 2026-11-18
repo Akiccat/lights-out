@@ -42,6 +42,9 @@ internal static class HostClient
             "--align", alignments[(int)layout.Alignment], "--panel-inches", layout.PanelDiagonalInches.ToString("R", CultureInfo.InvariantCulture) };
         if (layout.Preset == Preset.Custom)
             args.AddRange(["--width", layout.Width!.Value.ToString(CultureInfo.InvariantCulture), "--height", layout.Height!.Value.ToString(CultureInfo.InvariantCulture)]);
+        if (layout.Preset is Preset.Diagonal or Preset.Overwatch)
+            args.AddRange(["--target-inches", layout.TargetDiagonalInches.ToString("R", CultureInfo.InvariantCulture)]);
+        if (layout.Ratio is { } ratio) args.AddRange(["--ratio", ratio.ToString()]);
         if (clip) args.Add("--clip");
         if (shrink) args.Add("--shrink");
         using var process = Process.Start(StartInfo(args)) ?? throw new IOException("无法启动窗口管理程序。");

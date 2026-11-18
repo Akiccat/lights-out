@@ -1,0 +1,86 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using LightsOut.Core;
+
+namespace LightsOut.App;
+
+internal sealed record SizeProfile(string Id, string Name, Preset Mode, double Inches = 24,
+    int Width = 2560, int Height = 1440, string? Ratio = null, Alignment Alignment = Alignment.Center, bool Clip = false)
+{
+    [JsonIgnore]
+    public string Label
+    {
+        get
+        {
+            var size = Mode switch
+            {
+                Preset.Diagonal => $"{Inches:G} 英寸 / {Ratio}",
+                Preset.Fit => $"最大近 {Ratio}",
+                Preset.ExactFit => $"最大精确 {Ratio}",
+                _ => $"{Width} × {Height}"
+            };
+            return string.IsNullOrWhiteSpace(Name) ? size : $"{Name} · {size}";
+        }
+    }
+
+    internal void Validate()
+    {
+        if (string.IsNullOrWhiteSpace(Id) || Name is null || !Enum.IsDefined(Alignment) || Width <= 0 || Height <= 0 ||
+            Mode is not (Preset.Diagonal or Preset.Fit or Preset.ExactFit or Preset.Custom) ||
+            !double.IsFinite(Inches) || Inches <= 0 || (Ratio is null && Mode != Preset.Custom))
+            throw new InvalidDataException("尺寸预设的参数无效。");
+        if (Ratio != null) AspectRatio.Parse(Ratio);
+    }
+}
+
+internal sealed record ProfileSettings(int Version, string SelectedId, List<SizeProfile> Profiles,
+    string? DeviceId, Dictionary<string, double> Panels, string? GameProcess)
+{
+    internal static ProfileSettings Defaults()
+    {
+        var profiles = JsonFiles.Read<List<SizeProfile>>(Path.Combine(AppContext.BaseDirectory, "size-presets.json"));
+        var settings = new ProfileSettings(2, profiles.First().Id, profiles, null, [], null);
+        settings.Validate();
+        return settings;
+    }
+
+    internal static ProfileSettings Load(string path, ProfileSettings defaults)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(path));
+        var root = document.RootElement;
+        var version = root.GetProperty("version").GetInt32();
+        if (version == 2)
+        {
+            var settings = root.Deserialize<ProfileSettings>(JsonFiles.Options) ?? throw new InvalidDataException();
+            settings.Validate();
+            return settings;
+        }
+        if (version != 1) throw new InvalidDataException("未知的设置版本。");
+        var old = root.Deserialize<LegacySettings>(JsonFiles.Options) ?? throw new InvalidDataException();
+        string[] oldIds = ["overwatch", "ff14", "custom"];
+        if ((uint)old.Preset >= oldIds.Length || old.Positions?.Length != oldIds.Length)
+            throw new InvalidDataException("旧版预设信息不完整。");
+        var migrated = defaults.Profiles.Select(profile =>
+        {
+            var index = Array.IndexOf(oldIds, profile.Id);
+            if (index < 0) return profile;
+            var updated = profile with { Alignment = old.Positions[index], Clip = old.Clip };
+            return profile.Id == "custom" ? updated with { Width = old.Width, Height = old.Height } : updated;
+        }).ToList();
+        var result = new ProfileSettings(2, oldIds[(int)old.Preset], migrated, old.DeviceId, old.Panels, old.GameProcess);
+        result.Validate();
+        return result;
+    }
+
+    private void Validate()
+    {
+        if (Profiles == null || !Profiles.Any(p => p?.Id == SelectedId) ||
+            Profiles.Any(p => p == null) || Profiles.Select(p => p.Id).Distinct().Count() != Profiles.Count ||
+            Panels == null || Panels.Values.Any(v => !double.IsFinite(v) || v <= 0))
+            throw new InvalidDataException("预设列表或面板校准无效。");
+        foreach (var profile in Profiles) profile.Validate();
+    }
+
+    private sealed record LegacySettings(Preset Preset, Alignment[] Positions, int Width, int Height,
+        string? DeviceId, Dictionary<string, double> Panels, string? GameProcess, bool Clip);
+}

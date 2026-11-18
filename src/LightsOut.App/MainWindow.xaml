@@ -32,15 +32,30 @@
                     </StackPanel></Border>
                     <Border Style="{StaticResource Card}"><StackPanel Spacing="10">
                         <TextBlock Text="画面尺寸" Style="{StaticResource SectionHeading}"/>
-                        <ComboBox x:Name="Presets" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged">
-                            <ComboBoxItem Content="守望先锋 · 24 英寸 / 16:9"/><ComboBoxItem Content="最终幻想 XIV · 最大近 21:9"/><ComboBoxItem Content="自定义像素"/>
+                        <ComboBox x:Name="Presets" Header="尺寸预设" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
+                        <ComboBox x:Name="SizeMode" Header="计算方式" HorizontalAlignment="Stretch" SelectionChanged="ModeChanged">
+                            <ComboBoxItem Tag="Diagonal" Content="按目标英寸"/>
+                            <ComboBoxItem Tag="Fit" Content="按比例铺满 · 像素取整"/>
+                            <ComboBoxItem Tag="ExactFit" Content="按比例铺满 · 严格整数比"/>
+                            <ComboBoxItem Tag="Custom" Content="固定像素"/>
                         </ComboBox>
+                        <Grid ColumnSpacing="10">
+                            <Grid.ColumnDefinitions><ColumnDefinition x:Name="InchesColumn" Width="*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="TargetInches" Header="目标画面对角线 (英寸)" TextChanged="SizeEdited"/>
+                            <ComboBox x:Name="RatioChoice" Grid.Column="1" Header="宽高比" HorizontalAlignment="Stretch" SelectionChanged="RatioChanged"/>
+                        </Grid>
+                        <TextBox x:Name="RatioText" Header="自定义宽高比" PlaceholderText="例如 19:10" Visibility="Collapsed" TextChanged="RatioTextChanged"/>
                         <Grid x:Name="CustomInputs" ColumnSpacing="10" Visibility="Collapsed">
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <TextBox x:Name="WidthInput" Header="宽度 (px)" TextChanged="SizeEdited"/>
-                            <TextBox x:Name="HeightInput" Grid.Column="1" Header="高度 (px)" TextChanged="SizeEdited"/>
+                            <TextBox x:Name="WidthInput" Header="宽度 (px)" TextChanging="PixelsChanging"/>
+                            <TextBox x:Name="HeightInput" Grid.Column="1" Header="高度 (px)" TextChanging="PixelsChanging"/>
                         </Grid>
                         <TextBox x:Name="Diagonal" Header="面板对角线 (英寸)" TextChanged="SizeEdited"/>
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Button x:Name="SaveProfile" Content="保存…" Click="SaveProfile_Click"/>
+                            <Button x:Name="CopyProfile" Content="另存为…" Click="SaveProfile_Click"/>
+                            <Button x:Name="DeleteProfile" Content="删除…" Click="DeleteProfile_Click"/>
+                        </StackPanel>
                     </StackPanel></Border>
                 </StackPanel>
                 <StackPanel x:Name="PreviewPane" Grid.Column="1" Spacing="13">

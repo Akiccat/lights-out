@@ -11,15 +11,11 @@ using Alignment = LightsOut.Core.Alignment;
 
 namespace LightsOut.App;
 
-internal sealed record Settings(int Version, Preset Preset, Alignment[] Positions, int Width, int Height,
-    string? DeviceId, Dictionary<string, double> Panels, string? GameProcess, bool Clip);
-
 public sealed partial class MainWindow : Window
 {
     private static readonly string Config = Path.Combine(ProductPaths.Root, "local", "settings.json");
     private static readonly string[] PositionNames = ["左上","上中","右上","左中","居中","右中","左下","下中","右下"];
-    private Settings preferences = new(1, Preset.Overwatch, [Alignment.Center, Alignment.Center, Alignment.Center],
-        2560, 1440, null, [], null, false);
+    private ProfileSettings preferences = null!;
     private readonly ToggleButton[] positions = new ToggleButton[9];
     private bool initialized, editing, busy, closed;
     private ActiveSession? active;
@@ -29,7 +25,7 @@ public sealed partial class MainWindow : Window
     private WindowInfo? Game => (Games.SelectedItem as ComboBoxItem)?.Tag as WindowInfo;
     private LayoutRequest? request;
     private string? inputError;
-    private Preset CurrentPreset => (Preset)Math.Max(0, Presets.SelectedIndex);
+    private Alignment alignment;
 
     public MainWindow()
     {
@@ -49,14 +45,11 @@ public sealed partial class MainWindow : Window
             var button = new ToggleButton { Content = PositionNames[i], Tag = (Alignment)i,
                 HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
             Grid.SetColumn(button, i % 3); Grid.SetRow(button, i / 3);
-            button.Click += (_, _) => { preferences.Positions[(int)CurrentPreset] = (Alignment)button.Tag; Preview(); };
+            button.Click += (_, _) => { alignment = (Alignment)button.Tag; Preview(); };
             AlignmentGrid.Children.Add(button);
             positions[i] = button;
         }
-        Presets.SelectedIndex = (int)preferences.Preset;
-        WidthInput.Text = preferences.Width.ToString();
-        HeightInput.Text = preferences.Height.ToString();
-        Clip.IsChecked = preferences.Clip;
+        SelectProfile(preferences.SelectedId);
         initialized = true;
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
         if (loadIssue != null) Status.Text = loadIssue;
@@ -72,16 +65,18 @@ public sealed partial class MainWindow : Window
 
     private string? LoadSettings()
     {
-        if (!File.Exists(Config)) return null;
+        string? warning = null;
+        try { preferences = ProfileSettings.Defaults(); }
+        catch (Exception ex)
+        {
+            preferences = new(2, "custom", [new("custom", "自定义像素", Preset.Custom)], null, [], null);
+            warning = "无法读取出厂预设：" + ex.Message;
+        }
+        if (!File.Exists(Config)) return warning;
         try
         {
-            var saved = JsonFiles.Read<Settings>(Config);
-            if (saved.Version != 1 || !Enum.IsDefined(saved.Preset) || saved.Positions?.Length != 3
-                || !saved.Positions.All(Enum.IsDefined) || saved.Panels == null || saved.Width <= 0 || saved.Height <= 0
-                || saved.Panels.Values.Any(v => !double.IsFinite(v) || v <= 0))
-                throw new InvalidDataException();
-            preferences = saved;
-            return null;
+            preferences = ProfileSettings.Load(Config, preferences);
+            return warning;
         }
         catch (Exception) { return "设置文件无法读取，已使用默认布局。"; }
     }
@@ -124,20 +119,14 @@ public sealed partial class MainWindow : Window
     private void Preview()
     {
         if (!initialized || editing) return;
-        var preset = CurrentPreset;
-        CustomInputs.Visibility = preset == Preset.Custom ? Visibility.Visible : Visibility.Collapsed;
-        var align = preferences.Positions[(int)preset];
-        for (var i = 0; i < positions.Length; i++) positions[i].IsChecked = i == (int)align;
+        for (var i = 0; i < positions.Length; i++) positions[i].IsChecked = i == (int)alignment;
         request = null;
         try
         {
             var monitor = Monitor ?? throw new ArgumentException("请选择目标显示器。");
             if (!double.TryParse(Diagonal.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var inches) || !double.IsFinite(inches) || inches <= 0)
                 throw new ArgumentException("请输入有效的面板对角线。");
-            int w = 0, h = 0;
-            if (preset == Preset.Custom && (!int.TryParse(WidthInput.Text, out w) || !int.TryParse(HeightInput.Text, out h)))
-                throw new ArgumentException("自定义宽度和高度需要填写整数。");
-            var candidate = new LayoutRequest(preset, align, w, h, inches);
+            var candidate = ReadLayout(inches);
             var plan = LayoutCalculator.Calculate(monitor.Bounds, candidate);
             var size = plan.ClientArea;
             var scale = Math.Min(320d / monitor.Bounds.Width, 180d / monitor.Bounds.Height);
@@ -166,6 +155,9 @@ public sealed partial class MainWindow : Window
         var editable = idle && !busy;
         Games.IsEnabled = Displays.IsEnabled = RefreshButton.IsEnabled = Presets.IsEnabled = editable;
         WidthInput.IsEnabled = HeightInput.IsEnabled = Diagonal.IsEnabled = Clip.IsEnabled = editable;
+        SizeMode.IsEnabled = TargetInches.IsEnabled = RatioChoice.IsEnabled = RatioText.IsEnabled = editable;
+        SaveProfile.IsEnabled = CopyProfile.IsEnabled = editable && request != null;
+        DeleteProfile.IsEnabled = editable && preferences.Profiles.Count > 1;
         foreach (var button in positions) button.IsEnabled = editable;
         ApplyButton.Visibility = ShrinkButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
         ApplyButton.IsEnabled = ShrinkButton.IsEnabled = !busy && Game != null && request != null;
@@ -228,12 +220,9 @@ public sealed partial class MainWindow : Window
         busy = true; RenderActions(); Status.Text = "正在保存窗口并应用布局…";
         try
         {
-            preferences = preferences with { Preset = layout.Preset, DeviceId = monitor.DeviceId,
-                Width = layout.Preset == Preset.Custom ? layout.Width!.Value : preferences.Width,
-                Height = layout.Preset == Preset.Custom ? layout.Height!.Value : preferences.Height,
-                Clip = Clip.IsChecked == true, GameProcess = game.Identity.ProcessName };
-            JsonFiles.Write(Config, preferences);
-            var result = await HostClient.ApplyAsync(game, monitor, layout, shrink, preferences.Clip);
+            var profile = EditedProfile(layout);
+            PersistProfile(profile, game.Identity.ProcessName);
+            var result = await HostClient.ApplyAsync(game, monitor, layout, shrink, profile.Clip);
             busy = false;
             if (result.Success && shrink) { Close(); return; }
             await ReadSessionAsync(result.Success ? null : result.Message);
@@ -267,8 +256,6 @@ public sealed partial class MainWindow : Window
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
     }
     private void Edited(object sender, SelectionChangedEventArgs e) => Preview();
-    private void PresetChanged(object sender, SelectionChangedEventArgs e) => Preview();
-    private void SizeEdited(object sender, TextChangedEventArgs e) => Preview();
     private void ClipEdited(object sender, RoutedEventArgs e) => Preview();
     private void DisplayChanged(object sender, SelectionChangedEventArgs e)
     {
