@@ -70,6 +70,7 @@
                         </Viewbox>
                         <TextBlock x:Name="RequestSize" FontSize="21" FontWeight="SemiBold"/>
                         <TextBlock x:Name="Dimensions" TextWrapping="Wrap" FontSize="12" Foreground="#A8B6C5"/>
+                        <TextBlock x:Name="BlackMargins" TextWrapping="Wrap" FontSize="12" Foreground="#A8B6C5"/>
                     </StackPanel></Border>
                     <Border Style="{StaticResource Card}"><StackPanel Spacing="10">
                         <TextBlock Text="画面位置" Style="{StaticResource SectionHeading}"/>

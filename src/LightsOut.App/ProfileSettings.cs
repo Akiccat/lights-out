@@ -5,7 +5,8 @@ using LightsOut.Core;
 namespace LightsOut.App;
 
 internal sealed record SizeProfile(string Id, string Name, Preset Mode, double Inches = 24,
-    int Width = 2560, int Height = 1440, string? Ratio = null, Alignment Alignment = Alignment.Center, bool Clip = false)
+    int Width = 2560, int Height = 1440, string? Ratio = null, Alignment Alignment = Alignment.Center, bool Clip = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntroducedIn = 0)
 {
     [JsonIgnore]
     public string Label
@@ -31,15 +32,20 @@ internal sealed record SizeProfile(string Id, string Name, Preset Mode, double I
             throw new InvalidDataException("尺寸预设的参数无效。");
         if (Ratio != null) AspectRatio.Parse(Ratio);
     }
+
+    internal LayoutRequest Layout(double panelInches) =>
+        new(Mode, Alignment, Width, Height, panelInches, Inches, Ratio == null ? null : AspectRatio.Parse(Ratio));
 }
 
 internal sealed record ProfileSettings(int Version, string SelectedId, List<SizeProfile> Profiles,
     string? DeviceId, Dictionary<string, double> Panels, string? GameProcess)
 {
+    internal const int CurrentVersion = 3;
+
     internal static ProfileSettings Defaults()
     {
         var profiles = JsonFiles.Read<List<SizeProfile>>(Path.Combine(AppContext.BaseDirectory, "size-presets.json"));
-        var settings = new ProfileSettings(2, profiles.First().Id, profiles, null, [], null);
+        var settings = new ProfileSettings(CurrentVersion, profiles.First().Id, profiles, null, [], null);
         settings.Validate();
         return settings;
     }
@@ -49,11 +55,22 @@ internal sealed record ProfileSettings(int Version, string SelectedId, List<Size
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement;
         var version = root.GetProperty("version").GetInt32();
-        if (version == 2)
+        if (version is 2 or CurrentVersion)
         {
             var settings = root.Deserialize<ProfileSettings>(JsonFiles.Options) ?? throw new InvalidDataException();
             settings.Validate();
-            return settings;
+            if (version == CurrentVersion) return settings;
+
+            // Use saved values wherever possible and only introduce factory entries added since that version.
+            var saved = settings.Profiles.ToDictionary(p => p.Id);
+            var profiles = new List<SizeProfile>();
+            foreach (var factory in defaults.Profiles)
+            {
+                if (saved.Remove(factory.Id, out var existing)) profiles.Add(existing);
+                else if (factory.IntroducedIn > version) profiles.Add(factory);
+            }
+            profiles.AddRange(settings.Profiles.Where(p => saved.ContainsKey(p.Id)));
+            return settings with { Version = CurrentVersion, Profiles = profiles };
         }
         if (version != 1) throw new InvalidDataException("未知的设置版本。");
         var old = root.Deserialize<LegacySettings>(JsonFiles.Options) ?? throw new InvalidDataException();
@@ -67,7 +84,7 @@ internal sealed record ProfileSettings(int Version, string SelectedId, List<Size
             var updated = profile with { Alignment = old.Positions[index], Clip = old.Clip };
             return profile.Id == "custom" ? updated with { Width = old.Width, Height = old.Height } : updated;
         }).ToList();
-        var result = new ProfileSettings(2, oldIds[(int)old.Preset], migrated, old.DeviceId, old.Panels, old.GameProcess);
+        var result = new ProfileSettings(CurrentVersion, oldIds[(int)old.Preset], migrated, old.DeviceId, old.Panels, old.GameProcess);
         result.Validate();
         return result;
     }

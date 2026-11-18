@@ -9,7 +9,7 @@ public sealed partial class MainWindow
 {
     private const string FreeRatio = "自由比例";
     private const string OtherRatio = "其他比例…";
-    private static readonly string[] Ratios = ["1:1", "4:3", "5:4", "3:2", "16:10", "16:9", "21:9", "32:9", "9:16"];
+    private static readonly string[] Ratios = ["1:1", "4:3", "5:4", "3:2", "16:10", "16:9", "21:9", "24:10", "32:9", "9:16"];
     private SizeProfile SelectedProfile => (SizeProfile)((ComboBoxItem)Presets.SelectedItem).Tag;
     private Preset Mode => Enum.Parse<Preset>((string)((ComboBoxItem)SizeMode.SelectedItem).Tag);
 
@@ -29,6 +29,33 @@ public sealed partial class MainWindow
     private void PresetChanged(object sender, SelectionChangedEventArgs e)
     {
         if (initialized && !editing && Presets.SelectedItem != null) LoadProfile();
+    }
+
+    private void ShowPresetSizes(bool expanded)
+    {
+        var monitor = Monitor;
+        var calibrated = double.TryParse(Diagonal.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var inches)
+            && double.IsFinite(inches) && inches > 0;
+        foreach (var item in Presets.Items.OfType<ComboBoxItem>())
+        {
+            var profile = (SizeProfile)item.Tag;
+            var label = profile.Label;
+            if (expanded && monitor != null && calibrated)
+            {
+                try
+                {
+                    var plan = LayoutCalculator.Calculate(monitor.Bounds, profile.Layout(inches));
+                    var size = plan.ClientArea;
+                    var pixels = profile.Mode == Preset.Custom ? "" : $"{size.Width} × {size.Height} px · ";
+                    label += $"\n{pixels}约 {plan.EstimatedDiagonalInches:F1} 英寸";
+                }
+                catch (Exception ex) when (ex is ArgumentException or OverflowException)
+                {
+                    label += "\n当前屏幕或参数下不可用";
+                }
+            }
+            item.Content = label;
+        }
     }
 
     private void LoadProfile()

@@ -50,6 +50,8 @@ public sealed partial class MainWindow : Window
             positions[i] = button;
         }
         SelectProfile(preferences.SelectedId);
+        Presets.DropDownOpened += (_, _) => ShowPresetSizes(true);
+        Presets.DropDownClosed += (_, _) => ShowPresetSizes(false);
         initialized = true;
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
         if (loadIssue != null) Status.Text = loadIssue;
@@ -69,7 +71,7 @@ public sealed partial class MainWindow : Window
         try { preferences = ProfileSettings.Defaults(); }
         catch (Exception ex)
         {
-            preferences = new(2, "custom", [new("custom", "自定义像素", Preset.Custom)], null, [], null);
+            preferences = new(ProfileSettings.CurrentVersion, "custom", [new("custom", "自定义像素", Preset.Custom)], null, [], null);
             warning = "无法读取出厂预设：" + ex.Message;
         }
         if (!File.Exists(Config)) return warning;
@@ -137,6 +139,10 @@ public sealed partial class MainWindow : Window
             Canvas.SetTop(GameArea, (size.Y - monitor.Bounds.Y) * scale);
             RequestSize.Text = $"{size.Width} × {size.Height} px";
             Dimensions.Text = $"{plan.AspectLabel}  ·  约 {plan.EstimatedDiagonalInches:F1} 英寸  ·  {plan.EstimatedWidthCm:F1} × {plan.EstimatedHeightCm:F1} cm";
+            var cmPerPixel = plan.EstimatedWidthCm / size.Width;
+            var bounds = monitor.Bounds;
+            BlackMargins.Text = $"黑边（cm）  上 {(size.Y - bounds.Y) * cmPerPixel:0.#}  ·  下 {(bounds.Bottom - size.Bottom) * cmPerPixel:0.#}" +
+                $"  ·  左 {(size.X - bounds.X) * cmPerPixel:0.#}  ·  右 {(bounds.Right - size.Right) * cmPerPixel:0.#}";
             preferences.Panels[monitor.DeviceId] = inches;
             request = candidate;
             inputError = null;
@@ -144,6 +150,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             GameArea.Visibility = Visibility.Collapsed;
+            BlackMargins.Text = "";
             RequestSize.Text = "尺寸待确定"; inputError = Dimensions.Text = ex.Message;
         }
         RenderActions();
