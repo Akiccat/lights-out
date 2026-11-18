@@ -1,0 +1,15 @@
+<Window
+    x:Class="LightsOut.App.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Lights Out · 关灯">
+    <Grid Padding="40" Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <StackPanel Spacing="16" VerticalAlignment="Center" MaxWidth="480">
+            <TextBlock Text="Lights Out" Style="{ThemeResource TitleTextBlockStyle}" />
+            <TextBlock Text="M1 · 窗口管理与恢复" Style="{ThemeResource SubtitleTextBlockStyle}" />
+            <TextBlock Text="当前版本通过 Host 命令设置游戏窗口。图形设置界面将在 M3 提供，关灯黑边将在 M2 提供。" TextWrapping="Wrap" />
+            <TextBlock Text="此窗口不会修改游戏或显示器设置。" TextWrapping="Wrap" />
+            <Button Content="关闭" Click="Close_Click" />
+        </StackPanel>
+    </Grid>
+</Window>

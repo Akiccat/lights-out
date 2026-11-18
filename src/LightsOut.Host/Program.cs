@@ -1,0 +1,111 @@
+using System.Text;
+using System.Text.Json;
+using LightsOut.Core;
+using LightsOut.Windows;
+
+namespace LightsOut.Host;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        try
+        {
+            ProductPaths.InitializeProcessDirectories();
+            if (args.Length == 0 || !args[0].StartsWith("__", StringComparison.Ordinal))
+                Console.OutputEncoding = Encoding.UTF8;
+            DesktopCatalog.EnsurePhysicalCoordinates();
+            return RunAsync(args).GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("错误：" + ex.Message);
+            return 1;
+        }
+    }
+
+    private static async Task<int> RunAsync(string[] args)
+    {
+        if (args.Length == 4 && args[0] == "__work")
+            return await WorkerRunner.ExecuteAsync(Guid.ParseExact(args[1], "N"), args[2], args[3]);
+        if (args.Length == 3 && args[0] == "__guard")
+            return await RecoveryGuardian.RunAsync(Guid.ParseExact(args[1], "N"), args[2]);
+
+        var command = new CommandLine(args);
+        switch (command.Command)
+        {
+            case "help": case "--help": case "-h":
+                Console.WriteLine(Help);
+                return 0;
+            case "displays":
+                var displays = DesktopCatalog.Displays();
+                if (command.Has("json")) WriteJson(displays);
+                else foreach (var display in displays)
+                    Console.WriteLine($"{display.DeviceName}  {(display.IsPrimary ? "[主屏]" : "")}  {display.FriendlyName}\n  像素范围：{display.Bounds}\n  设备标识：{display.DeviceId}");
+                return 0;
+            case "windows":
+                var windows = DesktopCatalog.Windows();
+                if (command.Has("json")) WriteJson(windows);
+                else foreach (var window in windows)
+                    Console.WriteLine($"0x{window.Identity.Handle:X}  PID {window.Identity.ProcessId}  {window.Identity.ProcessName}  {window.Title}\n  客户区：{window.ClientArea}  DPI：{window.Dpi}  启动标记：{window.Identity.ProcessStartUtcTicks}");
+                return 0;
+            case "plan":
+                var planDisplay = command.Display();
+                WriteJson(new { Display = planDisplay, Plan = LayoutCalculator.Calculate(planDisplay.Bounds, command.Layout()) });
+                return 0;
+            case "apply":
+                if (!command.Has("windowed"))
+                    throw new ArgumentException("请先在游戏中选择窗口模式，再加 --windowed。M1 不会将独占全屏强制转换为窗口模式。");
+                var target = command.Display();
+                var plan = LayoutCalculator.Calculate(target.Bounds, command.Layout());
+                return await SessionCoordinator.ApplyAsync(
+                    () => WindowController.Capture(command.Handle(), command.Integer("pid"), command.Has("started") ? command.Long("started") : null),
+                    target, plan);
+            case "restore":
+                return await SessionCoordinator.RequestRestoreAsync();
+            case "recover":
+                return await SessionCoordinator.RecoverAsync(Guid.Parse(command.Require("session")));
+            case "status":
+                var active = File.Exists(SessionStore.ActivePath) ? JsonFiles.Read<ActiveSession>(SessionStore.ActivePath) : null;
+                WriteJson(new
+                {
+                    Active = active,
+                    HostAlive = active is not null && SessionStore.ProcessMatches(active.HostProcessId, active.HostStartUtcTicks),
+                    RecoveryRecords = SessionStore.Pending(),
+                    DataDirectory = SessionStore.Root
+                });
+                return 0;
+            default:
+                throw new ArgumentException("未知命令。");
+        }
+    }
+
+    private static void WriteJson<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonFiles.Options));
+
+    private const string Help = """
+        Lights Out · M1 窗口管理与恢复
+
+        displays [--json]          列出显示器物理像素范围与设备标识
+        windows [--json]           列出可选择的窗口、HWND、PID 和启动标记
+        plan --preset NAME ...    只计算布局，不修改窗口
+        apply --hwnd HANDLE --pid PID --windowed --preset NAME ...
+                                  应用布局并保持会话；Ctrl+C 恢复并退出
+        restore                   通知当前会话恢复原窗口并退出
+        status                    查看当前会话、待处理恢复记录与数据目录
+        recover --session GUID    原 Host 退出后，重试指定会话的恢复
+
+        布局参数：
+          --preset overwatch|ff14|custom
+          --display DEVICE        displays 输出的设备名称；默认主屏
+          --width N --height N    custom 必填，物理客户区像素
+          --align top-left|top|top-right|left|center|right|bottom-left|bottom|bottom-right
+          --panel-inches N        面板对角线校准，默认 31.5
+          --target-inches N       overwatch 目标对角线，默认 24
+          --started TICKS         apply 可选：核对 windows 输出的进程启动标记
+
+        先将游戏设为普通窗口模式，再明确选择 HWND 和 PID。
+        M1 不显示外围黑边，不改变系统桌面分辨率，不约束鼠标。
+        HDR、VRR、游戏实际渲染尺寸及兼容性由你亲自确认。
+        """;
+}

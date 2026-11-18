@@ -1,0 +1,11 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+  </Configurations>
+  <Folder Name="/src/">
+    <Project Path="src/LightsOut.Core/LightsOut.Core.csproj" />
+    <Project Path="src/LightsOut.Windows/LightsOut.Windows.csproj" />
+    <Project Path="src/LightsOut.Host/LightsOut.Host.csproj" />
+    <Project Path="src/LightsOut.App/LightsOut.App.csproj" />
+  </Folder>
+</Solution>

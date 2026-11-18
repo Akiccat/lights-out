@@ -1,0 +1,176 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text.Json;
+using LightsOut.Core;
+using LightsOut.Windows;
+
+namespace LightsOut.Host;
+
+internal static class SessionCoordinator
+{
+    internal static async Task<int> ApplyAsync(Func<WindowSnapshot> capture, DisplayInfo display, LayoutPlan layout)
+    {
+        using var lease = SessionStore.Lock("host.lock");
+        using (SessionStore.Lock("guardian.lock")) { }
+        var pending = SessionStore.Pending();
+        if (pending.Count != 0)
+            throw new InvalidOperationException($"存在待处理恢复记录，请先运行 recover --session {pending[0]:N}。");
+        // Capture only after taking the session lease: another session may have just restored.
+        var original = capture();
+        using var host = Process.GetCurrentProcess();
+        var session = new SessionRecord(1, Guid.NewGuid(), host.Id, host.StartTime.ToUniversalTime().Ticks,
+            DateTimeOffset.UtcNow, original, display, layout);
+        JsonFiles.Write(SessionStore.RecordPath(session.Id), session);
+        var active = new ActiveSession(session.Id, host.Id, session.HostStartUtcTicks, SessionStore.ControlPipe(session.Id), layout.ClientArea);
+        JsonFiles.Write(SessionStore.ActivePath, active);
+
+        var guardianPipeName = $"LightsOut.Guard.{Guid.NewGuid():N}";
+        using var guardianPipe = WorkerRunner.Server(guardianPipeName);
+        using var guardian = WorkerRunner.Start("__guard", session.Id.ToString("N"), guardianPipeName);
+        using var lifetime = new CancellationTokenSource();
+        var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovered = new TaskCompletionSource<OperationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var controlTask = ServeControlAsync(active, stop, recovered.Task, lifetime.Token);
+        ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.TrySetResult(); };
+        Console.CancelKeyPress += cancel;
+        OperationResult? recovery = null;
+        var applied = false;
+        StreamWriter? guardianWriter = null;
+        StreamReader? guardianReader = null;
+        try
+        {
+            using var readyDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await guardianPipe.WaitForConnectionAsync(readyDeadline.Token);
+            guardianWriter = new StreamWriter(guardianPipe, leaveOpen: true) { AutoFlush = true };
+            guardianReader = new StreamReader(guardianPipe, leaveOpen: true);
+            if (await guardianReader.ReadLineAsync(readyDeadline.Token) != "READY " + session.Id.ToString("N"))
+                throw new InvalidOperationException("恢复组件未确认原窗口记录，未进行窗口修改。");
+            if (stop.Task.IsCompleted) return 1;
+            var result = await WorkerRunner.RunAsync(session, "apply");
+            Console.WriteLine(result.Message);
+            if (result.ActualClientArea is { } actual) Console.WriteLine($"实际客户区：{actual}");
+            if (!result.Success) return 1;
+            applied = true;
+            Console.WriteLine($"会话：{session.Id:N}\n请求客户区：{layout.ClientArea}");
+            Console.WriteLine("M1 不显示黑边。此命令保持运行；Ctrl+C 或另一终端的 restore 命令会恢复原窗口并退出。");
+            using var game = Process.GetProcessById(original.Identity.ProcessId);
+            if (game.StartTime.ToUniversalTime().Ticks == original.Identity.ProcessStartUtcTicks)
+                await Task.WhenAny(stop.Task, game.WaitForExitAsync(), guardian.WaitForExitAsync());
+        }
+        finally
+        {
+            try
+            {
+                if (guardianWriter is not null && !guardian.HasExited)
+                {
+                    await guardianWriter.WriteLineAsync("RESTORE");
+                    var response = await guardianReader!.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                    if (response is not null) recovery = JsonSerializer.Deserialize<OperationResult>(response);
+                }
+                if (recovery is null)
+                {
+                    // Closing the connection makes a still-running guardian recover independently.
+                    guardianPipe.Dispose();
+                    await guardian.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                    if (File.Exists(SessionStore.ResultPath(session.Id, "recovery")))
+                        recovery = JsonFiles.Read<OperationResult>(SessionStore.ResultPath(session.Id, "recovery"));
+                }
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
+            {
+                Console.Error.WriteLine("等待恢复组件：" + ex.Message);
+            }
+            if (recovery is null && guardian.HasExited)
+            {
+                // Guardian failure: acquire its lease before attempting an independent fallback.
+                try
+                {
+                    using var recoveryLease = SessionStore.Lock("guardian.lock");
+                    recovery = File.Exists(SessionStore.RecordPath(session.Id))
+                        ? await WorkerRunner.RunAsync(session, "restore")
+                        : new OperationResult(true, "恢复记录已由恢复组件完成清理。");
+                    SessionStore.Complete(session, recovery);
+                }
+                catch (Exception ex) { recovery = new OperationResult(false, ex.Message); }
+            }
+            recovery ??= new OperationResult(false, "恢复组件仍在处理。请稍后通过 status 查看恢复记录。");
+            recovered.TrySetResult(recovery);
+            Console.WriteLine(recovery.Message);
+            // Allow a connected restore command to receive the result before cancellation.
+            if (stop.Task.IsCompleted)
+            {
+                try { await controlTask.WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (TimeoutException) { }
+            }
+            lifetime.Cancel();
+            try { await controlTask; }
+            catch (OperationCanceledException) { }
+            Console.CancelKeyPress -= cancel;
+            guardianWriter?.Dispose();
+            guardianReader?.Dispose();
+        }
+        return applied && recovery is { Success: true } ? 0 : 1;
+    }
+
+    private static async Task ServeControlAsync(ActiveSession active, TaskCompletionSource stop,
+        Task<OperationResult> recovered, CancellationToken cancellation)
+    {
+        while (!cancellation.IsCancellationRequested)
+        {
+            using var pipe = WorkerRunner.Server(active.ControlPipeName);
+            await pipe.WaitForConnectionAsync(cancellation);
+            try
+            {
+                using var reader = new StreamReader(pipe, leaveOpen: true);
+                using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
+                using var readDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                readDeadline.CancelAfter(TimeSpan.FromSeconds(3));
+                var command = await reader.ReadLineAsync(readDeadline.Token);
+                if (command != "StopAndRestore")
+                {
+                    await writer.WriteLineAsync("Unsupported command");
+                    continue;
+                }
+                stop.TrySetResult();
+                var result = await recovered.WaitAsync(cancellation);
+                await writer.WriteLineAsync(JsonSerializer.Serialize(result));
+                return;
+            }
+            catch (IOException) { }
+            catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { }
+        }
+    }
+
+    internal static async Task<int> RequestRestoreAsync()
+    {
+        if (!File.Exists(SessionStore.ActivePath)) throw new InvalidOperationException("没有活动会话。遗留恢复记录可通过 status 查看。");
+        var active = JsonFiles.Read<ActiveSession>(SessionStore.ActivePath);
+        if (!SessionStore.ProcessMatches(active.HostProcessId, active.HostStartUtcTicks))
+            throw new InvalidOperationException($"原 Host 已退出；恢复组件可能正在处理。需要时运行 recover --session {active.Id:N}。");
+        using var pipe = new NamedPipeClientStream(".", active.ControlPipeName, PipeDirection.InOut,
+            PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await pipe.ConnectAsync(3000, timeout.Token);
+        using var reader = new StreamReader(pipe, leaveOpen: true);
+        using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
+        await writer.WriteLineAsync("StopAndRestore");
+        var json = await reader.ReadLineAsync(timeout.Token);
+        var result = json is null ? throw new IOException("Host 连接在返回恢复结果前结束。")
+            : JsonSerializer.Deserialize<OperationResult>(json) ?? throw new IOException("恢复结果无效。");
+        Console.WriteLine(result.Message);
+        return result.Success ? 0 : 1;
+    }
+
+    internal static async Task<int> RecoverAsync(Guid id)
+    {
+        using var hostLease = SessionStore.Lock("host.lock");
+        using var guardianLease = SessionStore.Lock("guardian.lock");
+        var session = SessionStore.Read(id);
+        if (SessionStore.ProcessMatches(session.HostProcessId, session.HostStartUtcTicks))
+            throw new InvalidOperationException("会话 Host 仍在运行，请使用 restore。");
+        var result = await WorkerRunner.RunAsync(session, "restore");
+        SessionStore.Complete(session, result);
+        Console.WriteLine(result.Message);
+        return result.Success ? 0 : 1;
+    }
+}
