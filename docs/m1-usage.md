@@ -1,6 +1,6 @@
 # M1 使用与构建
 
-M1 提供窗口控制命令：选择窗口、计算客户区、去边框、调整布局和恢复。外围黑色属于 M2，完整设置界面属于 M3，shrink mode 仍按 M2–M4 的里程碑实现。
+本页保留 M1 的窗口控制命令。当前版本的设置界面、纯黑外围和精简模式操作见[便携版使用说明](portable.md)。
 
 ## 构建
 
@@ -25,14 +25,14 @@ Set-Location E:\DshProject\lights-out
 
 默认构建四个工程并发布 Host。只构建和发布 Host 可以使用 `build.ps1 -HostOnly`。这些脚本不会运行自动测试，也不会启动应用或调整任何游戏窗口。
 
-Host 输出目录：`artifacts\m1\host`。整个目录一起使用，不能只取出其中的 EXE。它包含 .NET 运行时，不要求用户另行安装 .NET。
+Host 开发构建的输出目录为 `artifacts\host`，与同目录下的 .NET 运行时一起使用。便携包内的 Host 则位于 `app`。
 
-WinUI 工程目前只有一个说明窗口和关闭按钮，用于建立编译基础；M1 没有图形操作入口。
+生成带 WinUI 界面的当前便携包请运行 `scripts\package.ps1`。
 
 ## 列出显示器与窗口
 
 ```powershell
-Set-Location E:\DshProject\lights-out\artifacts\m1\host
+Set-Location E:\DshProject\lights-out\artifacts\host
 .\LightsOut.Host.exe displays
 .\LightsOut.Host.exe windows
 ```

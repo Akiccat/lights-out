@@ -8,6 +8,12 @@ namespace LightsOut.Windows;
 
 public static class DesktopCatalog
 {
+    public static uint WindowDpi(nint hwnd)
+    {
+        var dpi = NativeMethods.GetDpiForWindow(hwnd);
+        return dpi == 0 ? 96u : dpi;
+    }
+
     public static void EnsurePhysicalCoordinates()
     {
         NativeMethods.SetProcessDpiAwarenessContext(-4); // Per Monitor V2; manifest may already set it.

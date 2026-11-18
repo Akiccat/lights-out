@@ -50,7 +50,7 @@ internal static class SessionCoordinator
         }
         var controlTask = ServeControlAsync(active, stop, recovered.Task, Control, lifetime.Token);
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.TrySetResult(); };
-        Console.CancelKeyPress += cancel;
+        if (notify is null) Console.CancelKeyPress += cancel;
         OperationResult? recovery = null;
         var applied = false;
         StreamWriter? guardianWriter = null;
@@ -65,7 +65,8 @@ internal static class SessionCoordinator
                 throw new InvalidOperationException("恢复组件未确认原窗口记录，未进行窗口修改。");
             if (blackout)
             {
-                overlay = new BlackoutSession(session, shrink, reason => { ending = reason; stop.TrySetResult(); });
+                overlay = new BlackoutSession(session, shrink, clip, SessionStore.ResultPath(session.Id, "cursor"),
+                    reason => { ending = reason; stop.TrySetResult(); });
                 await overlay.Ready.WaitAsync(TimeSpan.FromSeconds(8));
             }
             if (stop.Task.IsCompleted) throw new InvalidOperationException("会话启动已取消。");
@@ -82,7 +83,12 @@ internal static class SessionCoordinator
             Console.WriteLine("按 Ctrl+C 或运行 restore 恢复原窗口。");
             using var game = Process.GetProcessById(original.Identity.ProcessId);
             if (game.StartTime.ToUniversalTime().Ticks == original.Identity.ProcessStartUtcTicks)
-                await Task.WhenAny(stop.Task, game.WaitForExitAsync(), guardian.WaitForExitAsync());
+            {
+                var gameExit = game.WaitForExitAsync();
+                var guardExit = guardian.WaitForExitAsync();
+                var finished = await Task.WhenAny(stop.Task, gameExit, guardExit);
+                ending ??= finished == gameExit ? "游戏已退出" : finished == guardExit ? "恢复组件已退出" : "已停止关灯";
+            }
         }
         finally
         {
@@ -123,6 +129,8 @@ internal static class SessionCoordinator
                 catch (Exception ex) { recovery = new OperationResult(false, ex.Message); }
             }
             recovery ??= new OperationResult(false, "恢复组件仍在处理。请稍后通过 status 查看恢复记录。");
+            try { JsonFiles.Write(SessionConnection.ReportPath, new SessionReport(session.Id, ending ?? "关灯会话结束", recovery)); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(ex.Message); }
             recovered.TrySetResult(recovery);
             Console.WriteLine(recovery.Message);
             // Allow a connected restore command to receive the result before cancellation.
@@ -134,7 +142,7 @@ internal static class SessionCoordinator
             lifetime.Cancel();
             try { await controlTask; }
             catch (OperationCanceledException) { }
-            Console.CancelKeyPress -= cancel;
+            if (notify is null) Console.CancelKeyPress -= cancel;
             guardianWriter?.Dispose();
             guardianReader?.Dispose();
         }

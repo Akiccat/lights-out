@@ -63,6 +63,7 @@
                             <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
                         </Grid>
                         <CheckBox x:Name="Clip" Content="将鼠标限制在游戏区域" Click="ClipEdited"/>
+                        <TextBlock Text="紧急恢复　Ctrl + Alt + Shift + F10" Foreground="#A8B6C5" FontSize="12" TextWrapping="Wrap"/>
                     </StackPanel></Border>
                 </StackPanel>
             </Grid>

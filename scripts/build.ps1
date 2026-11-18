@@ -13,9 +13,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Dependency restore failed.' }
     & $sdkExecutable build $target --no-restore -c Release '-p:Platform=x64' --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Compilation failed.' }
-    & $sdkExecutable publish 'src\LightsOut.Host\LightsOut.Host.csproj' --no-restore -c Release '-p:Platform=x64' -o 'artifacts\m1\host' --nologo
+    & $sdkExecutable publish 'src\LightsOut.Host\LightsOut.Host.csproj' --no-restore -c Release '-p:Platform=x64' -o 'artifacts\host' --nologo
     if ($LASTEXITCODE -ne 0) { throw 'Host publication failed.' }
-    Write-Host "M1 Host: $(Join-Path $projectRoot 'artifacts\m1\host\LightsOut.Host.exe')"
+    Write-Host "Host: $(Join-Path $projectRoot 'artifacts\host\LightsOut.Host.exe')"
 } finally {
     Pop-Location
     # A build launched from an interactive shell must not leave its cache or proxy settings there.

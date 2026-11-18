@@ -71,8 +71,7 @@ internal static class WorkerRunner
         {
             result = action == "apply"
                 ? await WindowController.ApplyAsync(session, () => JsonFiles.Write(SessionStore.MarkerPath(id), new { Armed = true }))
-                : await WindowController.RestoreAsync(session, File.Exists(SessionStore.MarkerPath(id)),
-                    () => File.Delete(SessionStore.MarkerPath(id)));
+                : await RecoverWindowAndInputAsync(session);
         }
         catch (Exception ex)
         {
@@ -80,5 +79,15 @@ internal static class WorkerRunner
         }
         JsonFiles.Write(SessionStore.ResultPath(id, action), result);
         return result.Success ? 0 : 1;
+    }
+
+    private static async Task<OperationResult> RecoverWindowAndInputAsync(SessionRecord session)
+    {
+        string? inputError = null;
+        try { CursorLease.ReleaseIfOwned(SessionStore.ResultPath(session.Id, "cursor"), session.Layout.ClientArea); }
+        catch (Exception ex) { inputError = ex.Message; }
+        var marker = SessionStore.MarkerPath(session.Id);
+        var result = await WindowController.RestoreAsync(session, File.Exists(marker), () => File.Delete(marker));
+        return inputError == null ? result : new(false, result.Message + " · " + inputError);
     }
 }

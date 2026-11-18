@@ -7,6 +7,7 @@ namespace LightsOut.Core;
 
 public sealed record SessionView(string State, bool Ready, bool Paused, bool Shrink, PixelRect Requested, PixelRect? Actual);
 public sealed record ControlReply(bool Success, string Message, SessionView? View = null);
+public sealed record SessionReport(Guid Id, string Reason, OperationResult Recovery);
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class SessionConnection
@@ -20,6 +21,7 @@ public static class SessionConnection
         }
     }
     public static string ActivePath => Path.Combine(DataDirectory, "active.json");
+    public static string ReportPath => Path.Combine(DataDirectory, "last-session.json");
 
     public static ActiveSession? Current()
     {
@@ -29,7 +31,8 @@ public static class SessionConnection
             using var host = Process.GetProcessById(session.HostProcessId);
             return !host.HasExited && host.StartTime.ToUniversalTime().Ticks == session.HostStartUtcTicks ? session : null;
         }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or ArgumentException or InvalidOperationException) { return null; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or ArgumentException
+            or InvalidOperationException or JsonException or InvalidDataException or System.ComponentModel.Win32Exception) { return null; }
     }
 
     public static async Task<ControlReply> SendAsync(ActiveSession active, string command)

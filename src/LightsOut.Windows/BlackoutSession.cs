@@ -10,6 +10,8 @@ public sealed partial class BlackoutSession : IDisposable
     private const nuint RetryTimer = 1;
     private readonly SessionRecord record;
     private readonly bool shrink;
+    private readonly bool limitCursor;
+    private readonly string cursorFile;
     private readonly Action<string> stop;
     private readonly OverlayNative.WindowProc procedure;
     private readonly OverlayNative.WinEventProc events;
@@ -20,6 +22,7 @@ public sealed partial class BlackoutSession : IDisposable
     private readonly Thread thread;
     private nint receiver;
     private volatile bool paused;
+    private volatile bool disposeRequested;
     private bool locked, suspended, activated, stopping, retryPending;
     private int refreshQueued;
     private volatile string state = "正在应用窗口布局";
@@ -28,10 +31,12 @@ public sealed partial class BlackoutSession : IDisposable
     public bool Paused => paused;
     public Task Ready => ready.Task;
 
-    public BlackoutSession(SessionRecord record, bool shrink, Action<string> stop)
+    public BlackoutSession(SessionRecord record, bool shrink, bool limitCursor, string cursorFile, Action<string> stop)
     {
         this.record = record;
         this.shrink = shrink;
+        this.limitCursor = limitCursor;
+        this.cursorFile = cursorFile;
         this.stop = stop;
         procedure = HandleMessage;
         events = HandleEvent;
@@ -43,7 +48,8 @@ public sealed partial class BlackoutSession : IDisposable
     public void Toggle()
     {
         if (shrink) throw new InvalidOperationException("精简模式只提供恢复并退出。");
-        Post(ChangePause);
+        if (NativeMethods.SendMessageTimeout(receiver, ChangePause, 0, 0, 2, 2000, out _) == 0)
+            throw new InvalidOperationException("关灯窗口未响应暂停请求。");
     }
 
     private void Post(uint message)
@@ -64,8 +70,8 @@ public sealed partial class BlackoutSession : IDisposable
             receiver = OverlayNative.CreateWindowEx(0x80, wc.ClassName, "", 0x80000000,
                 0, 0, 0, 0, 0, 0, instance, 0);
             DesktopCatalog.Check(receiver != 0, "创建会话窗口");
-            if (!OverlayNative.RegisterHotKey(receiver, 1, 0x4007, 0x7b))
-                throw new InvalidOperationException("紧急恢复键 Ctrl+Alt+Shift+F12 被占用，请释放快捷键后再应用。");
+            if (!OverlayNative.RegisterHotKey(receiver, 1, 0x4007, 0x79))
+                throw new InvalidOperationException("紧急恢复键 Ctrl+Alt+Shift+F10 被占用，请释放快捷键后再应用。");
             if (!shrink && !OverlayNative.RegisterHotKey(receiver, 2, 0x4007, 0x7a))
                 throw new InvalidOperationException("暂停键 Ctrl+Alt+Shift+F11 被占用，请释放快捷键后再应用。");
             DesktopCatalog.Check(OverlayNative.WTSRegisterSessionNotification(receiver, 0), "订阅锁屏事件");
@@ -76,6 +82,7 @@ public sealed partial class BlackoutSession : IDisposable
             Hook(0x800b, 0x800b, pid); // location change
             InstallTray();
             ready.TrySetResult();
+            if (disposeRequested) return;
             int result;
             while ((result = OverlayNative.GetMessage(out var msg, 0, 0, 0)) > 0)
             {
@@ -92,7 +99,7 @@ public sealed partial class BlackoutSession : IDisposable
         finally
         {
             stopping = true;
-            Hide();
+            try { Hide(); } catch (Exception ex) { stop(ex.Message); }
             RemoveTray();
             foreach (var hook in hooks) OverlayNative.UnhookWinEvent(hook);
             surface.Dispose();
@@ -127,7 +134,12 @@ public sealed partial class BlackoutSession : IDisposable
     {
         try
         {
-            if (msg == Shutdown) { stopping = true; Hide(); OverlayNative.PostQuitMessage(0); return 0; }
+            if (msg == Shutdown)
+            {
+                stopping = true;
+                try { Hide(); } finally { OverlayNative.PostQuitMessage(0); }
+                return 0;
+            }
             if (stopping) return OverlayNative.DefWindowProc(w, msg, wp, lp);
             bool handled = false;
             ProcessTrayMessage(msg, wp, lp, ref handled);
@@ -199,7 +211,7 @@ public sealed partial class BlackoutSession : IDisposable
         stopping = true;
         state = message;
         activation.TrySetException(new InvalidOperationException(message));
-        Hide();
+        try { Hide(); } catch (Exception ex) { message += " · " + ex.Message; }
         stop(message);
     }
 
@@ -211,7 +223,13 @@ public sealed partial class BlackoutSession : IDisposable
 
     public void Dispose()
     {
-        if (receiver != 0) OverlayNative.PostMessageW(receiver, Shutdown, 0, 0);
+        disposeRequested = true;
+        var window = receiver;
+        if (window != 0)
+        {
+            OverlayNative.PostMessageW(window, 0x001f, 0, 0); // WM_CANCELMODE closes a tracking tray menu.
+            OverlayNative.PostMessageW(window, Shutdown, 0, 0);
+        }
         thread.Join();
     }
 }

@@ -2,7 +2,9 @@
 
 Windows 游戏显示区域管理工具。在真实显示器中调整游戏原窗口的大小和位置，用纯黑填充外围，形成小屏或超宽屏观感。
 
-M1 已提供 Windows x64 命令行版本。先用 `windows` 选择游戏窗口，用 `plan` 预览尺寸，再用 `apply` 应用。按 Ctrl+C 恢复原窗口。命令示例及恢复说明见 [M1 使用指南](docs/m1-usage.md)。
+v0.1.0 提供中文 WinUI 3 设置界面和 Windows 11 x64 便携包。打开 `dist/LightsOut-0.1.0-win-x64/LightsOut.exe`，选择正在运行的窗口模式游戏、显示器和尺寸，点击「应用关灯」或「应用并精简」。紧急恢复快捷键为 **Ctrl + Alt + Shift + F10**。[便携版使用说明](docs/portable.md)
+
+从源码重新打包可在仓库根目录用 PowerShell 7 运行 `.\scripts\package.ps1`，输出在 `dist/`。如需使用 Clash，可加 `-Proxy http://127.0.0.1:端口`，端口替换为本机实际值。再次打包会创建新目录，保留已有便携目录的设置。
 
 ## 首版范围
 
@@ -48,6 +50,6 @@ M1 已提供 Windows x64 命令行版本。先用 `windows` 选择游戏窗口�
 
 保留输入校验、窗口身份核对、实际客户区回读和异常恢复，这些是运行功能。HDR、VRR 和低延迟仍是产品目标，不能因窗口布局成功就显示为已确认支持。
 
-开发顺序见 [MILESTONES.md](MILESTONES.md)，模块、精简状态与运行方式见 [架构说明](docs/architecture.md)。Shrink mode 已纳入首版设计，尚未实现。
+M1 至 M4 已完成实现和便携构建。阶段记录、进程职责和命令行用法见[里程碑](MILESTONES.md)、[架构说明](docs/architecture.md)和[Host 使用指南](docs/m1-usage.md)。
 
 原始方案参考用户提供的 `technical-design-20261117.md`。当前范围以本仓库记录的用户最新要求为准，不执行原文中的历史交付限制或测试计划。

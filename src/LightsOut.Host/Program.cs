@@ -32,7 +32,7 @@ internal static class Program
             using var channel = new System.IO.Pipes.NamedPipeClientStream(".", $"LightsOut.Start.{nonce:N}",
                 System.IO.Pipes.PipeDirection.Out, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
             await channel.ConnectAsync(5000);
-            using var output = new StreamWriter(channel, leaveOpen: true) { AutoFlush = true };
+            using var output = new StreamWriter(channel) { AutoFlush = true };
             var sent = false;
             void Reply(OperationResult response)
             {
@@ -40,7 +40,6 @@ internal static class Program
                 output.WriteLine(JsonSerializer.Serialize(response));
                 sent = true;
                 output.Dispose();
-                channel.Close();
             }
             try { return await RunAsync(args[2..], Reply); }
             catch (Exception ex) { Reply(new(false, ex.Message)); return 1; }
@@ -74,7 +73,7 @@ internal static class Program
                 return 0;
             case "apply":
                 if (!command.Has("windowed"))
-                    throw new ArgumentException("请先在游戏中选择窗口模式，再加 --windowed。M1 不会将独占全屏强制转换为窗口模式。");
+                    throw new ArgumentException("请先在游戏中选择普通窗口模式，再加 --windowed。");
                 var target = command.Display();
                 var plan = LayoutCalculator.Calculate(target.Bounds, command.Layout());
                 return await SessionCoordinator.ApplyAsync(
@@ -103,7 +102,7 @@ internal static class Program
     private static void WriteJson<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonFiles.Options));
 
     private const string Help = """
-        Lights Out · M1 窗口管理与恢复
+        Lights Out · 关灯与窗口恢复
 
         displays [--json]          列出显示器物理像素范围与设备标识
         windows [--json]           列出可选择的窗口、HWND、PID 和启动标记
@@ -124,9 +123,10 @@ internal static class Program
           --started TICKS         apply 可选：核对 windows 输出的进程启动标记
           --blackout              仅在目标游戏处于前台时显示外围黑色
           --shrink                精简关灯会话，只允许恢复并退出
+          --clip                  游戏处于前台时将鼠标限制在客户区
 
         先将游戏设为普通窗口模式，再明确选择 HWND 和 PID。
-        默认 apply 仅调整布局。关灯时可用 Ctrl+Alt+Shift+F12 恢复退出。
+        默认 apply 仅调整布局。关灯时可用 Ctrl+Alt+Shift+F10 恢复退出。
         HDR、VRR、游戏实际渲染尺寸及兼容性由你亲自确认。
         """;
 }

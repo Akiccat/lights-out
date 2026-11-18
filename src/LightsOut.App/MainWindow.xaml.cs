@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Windowing;
 using LightsOut.Core;
 using LightsOut.Windows;
 using global::Windows.Graphics;
@@ -33,7 +34,12 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new SizeInt32(960, 794));
+        var dpi = DesktopCatalog.WindowDpi(WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min(work.Width, (int)Math.Round(960 * dpi / 96d));
+        var height = Math.Min(work.Height, (int)Math.Round(794 * dpi / 96d));
+        AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
+            work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
         Closed += (_, _) => closed = true;
         Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 660);
@@ -57,7 +63,10 @@ public sealed partial class MainWindow : Window
         Activated += async (_, e) =>
         {
             if (!closed && !busy && e.WindowActivationState != WindowActivationState.Deactivated)
-                await ReadSessionAsync();
+            {
+                await ReadSessionAsync(loadIssue);
+                loadIssue = null;
+            }
         };
     }
 
@@ -199,10 +208,17 @@ public sealed partial class MainWindow : Window
             using var host = Process.GetProcessById(session.HostProcessId);
             if (host.StartTime.ToUniversalTime().Ticks == session.HostStartUtcTicks) await host.WaitForExitAsync();
         }
-        catch (ArgumentException) { }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         if (closed || busy || watched != session.Id) return;
         watched = null;
-        await ReadSessionAsync("上一次关灯会话已结束");
+        string notice = "上一次关灯会话已结束";
+        try
+        {
+            var report = JsonFiles.Read<SessionReport>(SessionConnection.ReportPath);
+            if (report.Id == session.Id && report.Recovery != null) notice = report.Reason + " · " + report.Recovery.Message;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
+        await ReadSessionAsync(notice);
     }
 
     private async void Apply_Click(object sender, RoutedEventArgs e)

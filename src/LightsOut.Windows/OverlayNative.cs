@@ -30,6 +30,7 @@ internal static class OverlayNative
         public uint Private;
     }
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] internal static extern nint GetModuleHandle(string? name);
+    [DllImport("gdi32.dll")] internal static extern nint GetStockObject(int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern ushort RegisterClassEx(ref WindowClass wc);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] internal static extern bool UnregisterClass(string name, nint instance);
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] internal static extern nint CreateWindowEx(uint exStyle, string name, string title, uint style, int x, int y, int w, int h, nint parent, nint menu, nint instance, nint param);

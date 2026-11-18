@@ -14,8 +14,8 @@ internal static class HostClient
         {
             var candidates = new[]
             {
-                Path.Combine(AppContext.BaseDirectory, "host", "LightsOut.Host.exe"),
-                Path.Combine(ProductPaths.Root, "src", "LightsOut.Host", "bin", "Release", "net10.0-windows", "win-x64", "LightsOut.Host.exe")
+                Path.Combine(AppContext.BaseDirectory, "LightsOut.Host.exe"),
+                Path.Combine(ProductPaths.Root, "src", "LightsOut.Host", "bin", "x64", "Release", "net10.0-windows", "win-x64", "LightsOut.Host.exe")
             };
             return candidates.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("找不到 LightsOut.Host.exe，请完整解压便携包。");
         }

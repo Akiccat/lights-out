@@ -74,8 +74,16 @@ internal static class SessionStore
         }
         if (File.Exists(ActivePath))
         {
-            var active = JsonFiles.Read<ActiveSession>(ActivePath);
-            if (active.Id == session.Id) File.Delete(ActivePath);
+            try
+            {
+                var active = JsonFiles.Read<ActiveSession>(ActivePath);
+                if (active.Id == session.Id) File.Delete(ActivePath);
+            }
+            catch (Exception ex) when (ex is System.Text.Json.JsonException or InvalidDataException)
+            {
+                // Complete runs under the recovery lease. An unreadable index cannot identify a live session.
+                File.Delete(ActivePath);
+            }
         }
     }
 }
