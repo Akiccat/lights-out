@@ -8,7 +8,8 @@ namespace LightsOut.Host;
 
 internal static class SessionCoordinator
 {
-    internal static async Task<int> ApplyAsync(Func<WindowSnapshot> capture, DisplayInfo display, LayoutPlan layout)
+    internal static async Task<int> ApplyAsync(Func<WindowSnapshot> capture, DisplayInfo display, LayoutPlan layout,
+        bool blackout, bool shrink, bool clip, Action<OperationResult>? notify)
     {
         using var lease = SessionStore.Lock("host.lock");
         using (SessionStore.Lock("guardian.lock")) { }
@@ -21,7 +22,7 @@ internal static class SessionCoordinator
         var session = new SessionRecord(1, Guid.NewGuid(), host.Id, host.StartTime.ToUniversalTime().Ticks,
             DateTimeOffset.UtcNow, original, display, layout);
         JsonFiles.Write(SessionStore.RecordPath(session.Id), session);
-        var active = new ActiveSession(session.Id, host.Id, session.HostStartUtcTicks, SessionStore.ControlPipe(session.Id), layout.ClientArea);
+        var active = new ActiveSession(session.Id, host.Id, session.HostStartUtcTicks, SessionStore.ControlPipe(session.Id), layout.ClientArea, shrink);
         JsonFiles.Write(SessionStore.ActivePath, active);
 
         var guardianPipeName = $"LightsOut.Guard.{Guid.NewGuid():N}";
@@ -30,7 +31,24 @@ internal static class SessionCoordinator
         using var lifetime = new CancellationTokenSource();
         var stop = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var recovered = new TaskCompletionSource<OperationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var controlTask = ServeControlAsync(active, stop, recovered.Task, lifetime.Token);
+        BlackoutSession? overlay = null;
+        string? ending = null;
+        OperationResult? application = null;
+        ControlReply Control(string command)
+        {
+            var current = overlay;
+            var result = Volatile.Read(ref application);
+            if (command == "Toggle")
+            {
+                if (shrink || current is null || result?.Success != true)
+                    return new(false, "当前会话只允许恢复退出。");
+                current.Toggle();
+            }
+            else if (command != "GetStatus") return new(false, "未知会话操作。");
+            return new(true, "", new(current?.State ?? (result == null ? "正在应用" : "窗口布局已应用"),
+                result?.Success == true, current?.Paused == true, shrink, layout.ClientArea, result?.ActualClientArea));
+        }
+        var controlTask = ServeControlAsync(active, stop, recovered.Task, Control, lifetime.Token);
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.TrySetResult(); };
         Console.CancelKeyPress += cancel;
         OperationResult? recovery = null;
@@ -45,20 +63,31 @@ internal static class SessionCoordinator
             guardianReader = new StreamReader(guardianPipe, leaveOpen: true);
             if (await guardianReader.ReadLineAsync(readyDeadline.Token) != "READY " + session.Id.ToString("N"))
                 throw new InvalidOperationException("恢复组件未确认原窗口记录，未进行窗口修改。");
-            if (stop.Task.IsCompleted) return 1;
+            if (blackout)
+            {
+                overlay = new BlackoutSession(session, shrink, reason => { ending = reason; stop.TrySetResult(); });
+                await overlay.Ready.WaitAsync(TimeSpan.FromSeconds(8));
+            }
+            if (stop.Task.IsCompleted) throw new InvalidOperationException("会话启动已取消。");
             var result = await WorkerRunner.RunAsync(session, "apply");
             Console.WriteLine(result.Message);
             if (result.ActualClientArea is { } actual) Console.WriteLine($"实际客户区：{actual}");
-            if (!result.Success) return 1;
+            if (!result.Success) throw new InvalidOperationException(result.Message);
+            if (stop.Task.IsCompleted) throw new InvalidOperationException(ending ?? "会话已停止。");
+            if (overlay is not null) await overlay.ActivateAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            Volatile.Write(ref application, result);
+            notify?.Invoke(result);
             applied = true;
             Console.WriteLine($"会话：{session.Id:N}\n请求客户区：{layout.ClientArea}");
-            Console.WriteLine("M1 不显示黑边。此命令保持运行；Ctrl+C 或另一终端的 restore 命令会恢复原窗口并退出。");
+            Console.WriteLine("按 Ctrl+C 或运行 restore 恢复原窗口。");
             using var game = Process.GetProcessById(original.Identity.ProcessId);
             if (game.StartTime.ToUniversalTime().Ticks == original.Identity.ProcessStartUtcTicks)
                 await Task.WhenAny(stop.Task, game.WaitForExitAsync(), guardian.WaitForExitAsync());
         }
         finally
         {
+            overlay?.Dispose();
+            if (ending is not null) Console.WriteLine(ending);
             try
             {
                 if (guardianWriter is not null && !guardian.HasExited)
@@ -113,7 +142,7 @@ internal static class SessionCoordinator
     }
 
     private static async Task ServeControlAsync(ActiveSession active, TaskCompletionSource stop,
-        Task<OperationResult> recovered, CancellationToken cancellation)
+        Task<OperationResult> recovered, Func<string, ControlReply> control, CancellationToken cancellation)
     {
         while (!cancellation.IsCancellationRequested)
         {
@@ -128,7 +157,10 @@ internal static class SessionCoordinator
                 var command = await reader.ReadLineAsync(readDeadline.Token);
                 if (command != "StopAndRestore")
                 {
-                    await writer.WriteLineAsync("Unsupported command");
+                    ControlReply reply;
+                    try { reply = control(command ?? ""); }
+                    catch (InvalidOperationException ex) { reply = new(false, ex.Message); }
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(reply));
                     continue;
                 }
                 stop.TrySetResult();

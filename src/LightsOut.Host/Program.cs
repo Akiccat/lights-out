@@ -25,8 +25,26 @@ internal static class Program
         }
     }
 
-    private static async Task<int> RunAsync(string[] args)
+    private static async Task<int> RunAsync(string[] args, Action<OperationResult>? notify = null)
     {
+        if (args.Length > 2 && args[0] == "__ui" && Guid.TryParseExact(args[1], "N", out var nonce))
+        {
+            using var channel = new System.IO.Pipes.NamedPipeClientStream(".", $"LightsOut.Start.{nonce:N}",
+                System.IO.Pipes.PipeDirection.Out, System.IO.Pipes.PipeOptions.Asynchronous | System.IO.Pipes.PipeOptions.CurrentUserOnly);
+            await channel.ConnectAsync(5000);
+            using var output = new StreamWriter(channel, leaveOpen: true) { AutoFlush = true };
+            var sent = false;
+            void Reply(OperationResult response)
+            {
+                if (sent) return;
+                output.WriteLine(JsonSerializer.Serialize(response));
+                sent = true;
+                output.Dispose();
+                channel.Close();
+            }
+            try { return await RunAsync(args[2..], Reply); }
+            catch (Exception ex) { Reply(new(false, ex.Message)); return 1; }
+        }
         if (args.Length == 4 && args[0] == "__work")
             return await WorkerRunner.ExecuteAsync(Guid.ParseExact(args[1], "N"), args[2], args[3]);
         if (args.Length == 3 && args[0] == "__guard")
@@ -61,7 +79,8 @@ internal static class Program
                 var plan = LayoutCalculator.Calculate(target.Bounds, command.Layout());
                 return await SessionCoordinator.ApplyAsync(
                     () => WindowController.Capture(command.Handle(), command.Integer("pid"), command.Has("started") ? command.Long("started") : null),
-                    target, plan);
+                    target, plan, command.Has("blackout") || command.Has("shrink") || command.Has("clip"),
+                    command.Has("shrink"), command.Has("clip"), notify);
             case "restore":
                 return await SessionCoordinator.RequestRestoreAsync();
             case "recover":
@@ -103,9 +122,11 @@ internal static class Program
           --panel-inches N        面板对角线校准，默认 31.5
           --target-inches N       overwatch 目标对角线，默认 24
           --started TICKS         apply 可选：核对 windows 输出的进程启动标记
+          --blackout              仅在目标游戏处于前台时显示外围黑色
+          --shrink                精简关灯会话，只允许恢复并退出
 
         先将游戏设为普通窗口模式，再明确选择 HWND 和 PID。
-        M1 不显示外围黑边，不改变系统桌面分辨率，不约束鼠标。
+        默认 apply 仅调整布局。关灯时可用 Ctrl+Alt+Shift+F12 恢复退出。
         HDR、VRR、游戏实际渲染尺寸及兼容性由你亲自确认。
         """;
 }

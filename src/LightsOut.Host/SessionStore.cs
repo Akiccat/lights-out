@@ -6,7 +6,7 @@ namespace LightsOut.Host;
 
 internal static class SessionStore
 {
-    internal static string Root { get; } = Path.Combine(ProductPaths.Root, "local", "sessions", UserKey);
+    internal static string Root => SessionConnection.DataDirectory;
     internal static string Sessions => Path.Combine(Root, "sessions");
     internal static string ActivePath => Path.Combine(Root, "active.json");
     internal static string UserKey

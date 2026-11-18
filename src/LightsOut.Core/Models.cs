@@ -27,4 +27,4 @@ public sealed record OperationResult(bool Success, string Message, PixelRect? Ac
     bool TargetGone = false);
 
 public sealed record ActiveSession(Guid Id, int HostProcessId, long HostStartUtcTicks,
-    string ControlPipeName, PixelRect RequestedClientArea);
+    string ControlPipeName, PixelRect RequestedClientArea, bool Shrink = false);
