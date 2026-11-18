@@ -46,14 +46,14 @@ Set-Location E:\DshProject\lights-out\artifacts\host
 以下命令只读取显示器并计算几何位置：
 
 ```powershell
-.\LightsOut.Host.exe plan --preset overwatch
-.\LightsOut.Host.exe plan --preset ff14 --align bottom
+.\LightsOut.Host.exe plan --preset diagonal --target-inches 24 --ratio 16:9
+.\LightsOut.Host.exe plan --preset fit --ratio 21:9 --align bottom
 .\LightsOut.Host.exe plan --preset custom --width 2560 --height 1440 --align top-right
 ```
 
-默认目标为主显示器，面板对角线暂按 31.5 英寸。`--display` 接受 `displays` 输出的设备名称或设备标识；`--panel-inches 32` 可按实际面板校准。`overwatch` 的目标尺寸默认 24 英寸，可以通过 `--target-inches` 设置。
+默认目标为主显示器，面板对角线按 31.5 英寸估算。`--display` 接受 `displays` 输出的设备名称或设备标识。`--panel-inches` 用于校准面板，`--target-inches` 用于设置模拟区域的对角线。
 
-在 3840×2160、31.5 英寸基准下，守望先锋预设计算为 2928×1647，FF14 为 3840×1646。显示器分辨率或校准值不同，结果随之变化；放不下时直接报告原因，不静默缩放。
+在 3840×2160、31.5 英寸的面板上，24 英寸 16:9 约为 2928×1647，最大近 21:9 为 3840×1646。程序会根据所选显示器计算布局，超出屏幕时显示原因。
 
 九种对齐：`top-left`、`top`、`top-right`、`left`、`center`、`right`、`bottom-left`、`bottom`、`bottom-right`。所有布局按客户区物理像素计算。
 
@@ -62,13 +62,13 @@ Set-Location E:\DshProject\lights-out\artifacts\host
 先在游戏中选择普通窗口模式，并保持窗口可见、非最小化。下面的 HWND 和 PID 是占位示例，必须替换为你刚才选择的窗口：
 
 ```powershell
-.\LightsOut.Host.exe apply --hwnd 0x123456 --pid 1234 --windowed --preset overwatch
+.\LightsOut.Host.exe apply --hwnd 0x123456 --pid 1234 --windowed --preset diagonal --target-inches 24 --ratio 16:9
 ```
 
-也可以使用 FF14 或自定义参数：
+也可以按比例铺满或指定固定像素。
 
 ```powershell
-.\LightsOut.Host.exe apply --hwnd 0x123456 --pid 1234 --windowed --preset ff14 --align bottom
+.\LightsOut.Host.exe apply --hwnd 0x123456 --pid 1234 --windowed --preset fit --ratio 21:9 --align bottom
 .\LightsOut.Host.exe apply --hwnd 0x123456 --pid 1234 --windowed --preset custom --width 2560 --height 1440
 ```
 

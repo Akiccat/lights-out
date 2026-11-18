@@ -114,13 +114,13 @@ internal static class Program
         recover --session GUID    原 Host 退出后，重试指定会话的恢复
 
         布局参数：
-          --preset overwatch|ff14|diagonal|fit|exactfit|custom
+          --preset diagonal|fit|exactfit|custom
           --ratio W:H             宽高比，例如 16:9、21:9、32:9
           --display DEVICE        displays 输出的设备名称；默认主屏
           --width N --height N    custom 必填，物理客户区像素
           --align top-left|top|top-right|left|center|right|bottom-left|bottom|bottom-right
           --panel-inches N        面板对角线校准，默认 31.5
-          --target-inches N       diagonal 或 overwatch 的目标对角线，默认 24
+          --target-inches N       diagonal 的目标对角线，默认 24
           --started TICKS         apply 可选：核对 windows 输出的进程启动标记
           --blackout              仅在目标游戏处于前台时显示外围黑色
           --shrink                精简关灯会话，只允许恢复并退出

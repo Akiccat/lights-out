@@ -211,11 +211,9 @@ public sealed partial class MainWindow
         if (busy || active != null || pending.HasValue || request == null) return;
         var profile = EditedProfile(request);
         bool copy = ReferenceEquals(sender, CopyProfile);
-        var name = new TextBox { Header = "预设名称", Text = copy ? "" : profile.Name, MaxLength = 80,
-            PlaceholderText = copy ? "输入新预设名称" : "留空时显示尺寸" };
+        var name = new TextBox { Header = "预设名称（可选）", Text = copy ? "" : profile.Name, MaxLength = 80,
+            PlaceholderText = "留空时按尺寸显示" };
         var dialog = ProfileDialog(copy ? "另存为新预设" : "保存当前预设", "保存", name);
-        dialog.IsPrimaryButtonEnabled = !copy;
-        name.TextChanged += (_, _) => dialog.IsPrimaryButtonEnabled = !copy || !string.IsNullOrWhiteSpace(name.Text);
         string? notice = null;
         busy = true; RenderActions();
         try

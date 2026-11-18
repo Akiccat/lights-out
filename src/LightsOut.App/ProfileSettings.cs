@@ -4,7 +4,7 @@ using LightsOut.Core;
 
 namespace LightsOut.App;
 
-internal sealed record SizeProfile(string Id, string Name, Preset Mode, double Inches = 24,
+internal sealed record SizeProfile(string Id, Preset Mode, string Name = "", double Inches = 24,
     int Width = 2560, int Height = 1440, string? Ratio = null, Alignment Alignment = Alignment.Center, bool Clip = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntroducedIn = 0)
 {
@@ -40,7 +40,7 @@ internal sealed record SizeProfile(string Id, string Name, Preset Mode, double I
 internal sealed record ProfileSettings(int Version, string SelectedId, List<SizeProfile> Profiles,
     string? DeviceId, Dictionary<string, double> Panels, string? GameProcess)
 {
-    internal const int CurrentVersion = 3;
+    internal const int CurrentVersion = 4;
 
     internal static ProfileSettings Defaults()
     {
@@ -55,11 +55,13 @@ internal sealed record ProfileSettings(int Version, string SelectedId, List<Size
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         var root = document.RootElement;
         var version = root.GetProperty("version").GetInt32();
-        if (version is 2 or CurrentVersion)
+        if (version is >= 2 and <= CurrentVersion)
         {
             var settings = root.Deserialize<ProfileSettings>(JsonFiles.Options) ?? throw new InvalidDataException();
             settings.Validate();
             if (version == CurrentVersion) return settings;
+            settings = MigrateFactoryNames(settings);
+            if (version == 3) return settings;
 
             // Use saved values wherever possible and only introduce factory entries added since that version.
             var saved = settings.Profiles.ToDictionary(p => p.Id);
@@ -70,11 +72,11 @@ internal sealed record ProfileSettings(int Version, string SelectedId, List<Size
                 else if (factory.IntroducedIn > version) profiles.Add(factory);
             }
             profiles.AddRange(settings.Profiles.Where(p => saved.ContainsKey(p.Id)));
-            return settings with { Version = CurrentVersion, Profiles = profiles };
+            return settings with { Profiles = profiles };
         }
         if (version != 1) throw new InvalidDataException("未知的设置版本。");
         var old = root.Deserialize<LegacySettings>(JsonFiles.Options) ?? throw new InvalidDataException();
-        string[] oldIds = ["overwatch", "ff14", "custom"];
+        string[] oldIds = ["screen-24", "max-21-9", "custom"];
         if ((uint)old.Preset >= oldIds.Length || old.Positions?.Length != oldIds.Length)
             throw new InvalidDataException("旧版预设信息不完整。");
         var migrated = defaults.Profiles.Select(profile =>
@@ -87,6 +89,28 @@ internal sealed record ProfileSettings(int Version, string SelectedId, List<Size
         var result = new ProfileSettings(CurrentVersion, oldIds[(int)old.Preset], migrated, old.DeviceId, old.Panels, old.GameProcess);
         result.Validate();
         return result;
+    }
+
+    private static ProfileSettings MigrateFactoryNames(ProfileSettings settings)
+    {
+        var selected = settings.SelectedId;
+        var profiles = new List<SizeProfile>(settings.Profiles.Count);
+        foreach (var profile in settings.Profiles)
+        {
+            var (id, oldName) = profile.Id switch
+            {
+                "overwatch" => ("screen-24", "守望先锋"),
+                "ff14" => ("max-21-9", "最终幻想 XIV"),
+                "max-24-10" => (profile.Id, "超宽屏"),
+                "custom" => (profile.Id, "自定义像素"),
+                _ => (profile.Id, (string?)null)
+            };
+            // A hand-edited catalog can already use the new ID for a different profile.
+            if (id != profile.Id && settings.Profiles.Exists(p => p.Id == id)) id = profile.Id;
+            if (profile.Id == settings.SelectedId) selected = id;
+            profiles.Add(profile with { Id = id, Name = profile.Name == oldName ? "" : profile.Name });
+        }
+        return settings with { Version = CurrentVersion, SelectedId = selected, Profiles = profiles };
     }
 
     private void Validate()

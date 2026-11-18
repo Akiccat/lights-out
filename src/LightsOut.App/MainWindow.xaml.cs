@@ -71,7 +71,7 @@ public sealed partial class MainWindow : Window
         try { preferences = ProfileSettings.Defaults(); }
         catch (Exception ex)
         {
-            preferences = new(ProfileSettings.CurrentVersion, "custom", [new("custom", "自定义像素", Preset.Custom)], null, [], null);
+            preferences = new(ProfileSettings.CurrentVersion, "custom", [new("custom", Preset.Custom)], null, [], null);
             warning = "无法读取出厂预设：" + ex.Message;
         }
         if (!File.Exists(Config)) return warning;

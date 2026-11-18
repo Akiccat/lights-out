@@ -75,7 +75,7 @@ internal sealed class CommandLine
             "diagonal" => Preset.Diagonal,
             "fit" => Preset.Fit,
             "exactfit" => Preset.ExactFit,
-            _ => throw new ArgumentException("尺寸方式支持 diagonal、fit、exactfit、custom，以及 overwatch、ff14。")
+            _ => throw new ArgumentException("尺寸方式支持 diagonal、fit、exactfit 和 custom。")
         };
         if (preset != Preset.Custom && (Has("width") || Has("height")))
             throw new ArgumentException("固定像素宽高应使用 --preset custom。");
