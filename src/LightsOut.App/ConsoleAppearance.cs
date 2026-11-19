@@ -1,0 +1,122 @@
+using LightsOut.Core;
+using Microsoft.UI.Windowing;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Animation;
+using Microsoft.UI.Xaml.Media.Imaging;
+using global::Windows.UI;
+using global::Windows.UI.ViewManagement;
+
+namespace LightsOut.App;
+
+public sealed partial class MainWindow
+{
+    private readonly UISettings systemUi = new();
+    private PixelRect? lastScanArea;
+    private Storyboard? scan;
+    private Storyboard? arrival;
+
+    private void ConfigureConsole()
+    {
+        var assets = Path.Combine(AppContext.BaseDirectory, "Assets");
+        AppWindow.SetIcon(Path.Combine(assets, "LightsOut.ico"));
+        using (var file = File.OpenRead(Path.Combine(assets, "Eclipse.png")))
+        using (var stream = file.AsRandomAccessStream())
+        {
+            var image = new BitmapImage();
+            image.SetSource(stream);
+            TitleMark.Source = image;
+        }
+
+        if (AppWindowTitleBar.IsCustomizationSupported())
+        {
+            ExtendsContentIntoTitleBar = true;
+            SetTitleBar(TitleBand);
+            var bar = AppWindow.TitleBar;
+            bar.PreferredHeightOption = TitleBarHeightOption.Tall;
+            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
+            bar.ButtonForegroundColor = Color.FromArgb(255, 245, 235, 212);
+            bar.ButtonInactiveForegroundColor = Color.FromArgb(255, 171, 186, 174);
+            bar.ButtonHoverBackgroundColor = Color.FromArgb(255, 55, 73, 65);
+            bar.ButtonPressedBackgroundColor = Color.FromArgb(255, 78, 91, 76);
+            bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = Color.FromArgb(255, 255, 238, 211);
+            AppWindow.Changed += (_, change) =>
+            {
+                if (change.DidSizeChange || change.DidPresenterChange) UpdateCaptionInset();
+            };
+        }
+        ConsoleRoot.Loaded += ConsoleLoaded;
+        Closed += (_, _) => { arrival?.Stop(); scan?.Stop(); };
+    }
+
+    private void UpdateCaptionInset()
+    {
+        if (!ExtendsContentIntoTitleBar || ConsoleRoot.XamlRoot is not { } root) return;
+        var bar = AppWindow.TitleBar;
+        CaptionInset.Width = new GridLength(bar.RightInset / root.RasterizationScale);
+        TitleBand.Padding = new Thickness(23 + bar.LeftInset / root.RasterizationScale, 0, 0, 0);
+    }
+
+    private void ConsoleLoaded(object sender, RoutedEventArgs args)
+    {
+        ConsoleRoot.Loaded -= ConsoleLoaded;
+        UpdateCaptionInset();
+        ConsoleRoot.XamlRoot.Changed += (_, _) => UpdateCaptionInset();
+        if (!systemUi.AnimationsEnabled) return;
+
+        arrival = new Storyboard();
+        Reveal(arrival, TargetPlate, 0);
+        Reveal(arrival, PreviewPlate, 35);
+        Reveal(arrival, SettingsPlate, 65);
+        Reveal(arrival, PositionPlate, 95);
+        arrival.Begin();
+        if (lastScanArea.HasValue) SweepPreview();
+    }
+
+    private static void Reveal(Storyboard animation, FrameworkElement panel, int delay)
+    {
+        var translate = new TranslateTransform();
+        panel.RenderTransform = translate;
+        AddTween(animation, translate, "Y", 11, 0, 360, delay);
+        AddTween(animation, panel, "Opacity", .35, 1, 330, delay);
+    }
+
+    private static void AddTween(Storyboard animation, DependencyObject target, string property,
+        double from, double to, int duration, int delay = 0)
+    {
+        var tween = new DoubleAnimationUsingKeyFrames { FillBehavior = FillBehavior.Stop };
+        tween.KeyFrames.Add(new DiscreteDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.Zero), Value = from });
+        if (delay > 0) tween.KeyFrames.Add(new DiscreteDoubleKeyFrame {
+            KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(delay)), Value = from });
+        tween.KeyFrames.Add(new EasingDoubleKeyFrame { KeyTime = KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(delay + duration)),
+            Value = to, EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+        Storyboard.SetTarget(tween, target);
+        Storyboard.SetTargetProperty(tween, property);
+        animation.Children.Add(tween);
+    }
+
+    private void UpdateScan(PixelRect area)
+    {
+        if (lastScanArea == area) return;
+        lastScanArea = area;
+        if (ConsoleRoot.IsLoaded && systemUi.AnimationsEnabled) SweepPreview();
+    }
+
+    private void SweepPreview()
+    {
+        scan?.Stop();
+        scan = new Storyboard();
+        AddTween(scan, ScanLine.RenderTransform, "Y", 0, Math.Max(0, GameArea.Height - 4), 520);
+        AddTween(scan, ScanLine, "Opacity", .95, 0, 520);
+        AddTween(scan, SupplyReel.RenderTransform, "Angle", 0, 120, 430);
+        AddTween(scan, TakeUpReel.RenderTransform, "Angle", 0, 120, 500);
+        scan.Begin();
+    }
+
+    private void ToggleEditor_Click(object sender, RoutedEventArgs args)
+    {
+        var expanded = EditToggle.IsChecked == true;
+        EditorFields.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        EditChevron.Glyph = expanded ? "\uE70E" : "\uE70D";
+    }
+}

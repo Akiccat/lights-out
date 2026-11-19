@@ -1,99 +1,200 @@
 <Window x:Class="LightsOut.App.MainWindow"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Lights Out · 关灯">
-    <Grid RequestedTheme="Dark" Background="#13171D" RowSpacing="0">
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:LightsOut.App" Title="Lights Out · 关灯">
+    <Grid x:Name="ConsoleRoot" RequestedTheme="Dark" Background="#14201F">
         <Grid.Resources>
+            <SolidColorBrush x:Key="Face" Color="#202F2C"/>
+            <SolidColorBrush x:Key="Edge" Color="#506058"/>
+            <SolidColorBrush x:Key="Ivory" Color="#F5EBD4"/>
+            <SolidColorBrush x:Key="Muted" Color="#BCC9BC"/>
+            <SolidColorBrush x:Key="Signal" Color="#FFA36D"/>
             <Style x:Key="SectionHeading" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="Foreground" Value="{StaticResource Ivory}"/>
             </Style>
-            <Style x:Key="Card" TargetType="Border">
-                <Setter Property="Padding" Value="18"/><Setter Property="CornerRadius" Value="12"/>
-                <Setter Property="Background" Value="#20262E"/><Setter Property="BorderBrush" Value="#323B46"/>
-                <Setter Property="BorderThickness" Value="1"/>
+            <Style x:Key="Legend" TargetType="TextBlock">
+                <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{StaticResource Muted}"/>
+                <Setter Property="TextWrapping" Value="Wrap"/>
             </Style>
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-        <Grid Padding="24,18" ColumnSpacing="12">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-            <Border Width="42" Height="42" CornerRadius="11" Background="#293B40"><FontIcon Glyph="&#xE7F4;" Foreground="#9EE9DC"/></Border>
-            <StackPanel Grid.Column="1"><TextBlock Text="Lights Out" FontSize="23" FontWeight="SemiBold"/><TextBlock Text="游戏显示区域" Foreground="#A8B6C5" FontSize="12"/></StackPanel>
-        </Grid>
-        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
-            <Grid x:Name="Body" Padding="24,0,24,18" ColumnSpacing="16" RowSpacing="12">
-                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                <Grid.ColumnDefinitions><ColumnDefinition x:Name="LeftCol" Width="1.05*"/><ColumnDefinition x:Name="RightCol" Width="1*"/></Grid.ColumnDefinitions>
-                <StackPanel x:Name="Inputs" Spacing="13">
-                    <Border Style="{StaticResource Card}"><StackPanel Spacing="10">
-                        <Grid><TextBlock Text="游戏与显示器" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"/>
-                            <Button x:Name="RefreshButton" HorizontalAlignment="Right" Content="刷新" Click="Refresh_Click"/></Grid>
-                        <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择已打开的游戏" HorizontalAlignment="Stretch" SelectionChanged="Edited"/>
-                        <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
-                        <TextBlock Text="先在游戏中选择窗口模式，再应用关灯。" TextWrapping="Wrap" Foreground="#A8B6C5" FontSize="12"/>
-                    </StackPanel></Border>
-                    <Border Style="{StaticResource Card}"><StackPanel Spacing="10">
-                        <TextBlock Text="画面尺寸" Style="{StaticResource SectionHeading}"/>
-                        <ComboBox x:Name="Presets" Header="尺寸预设" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
-                        <ComboBox x:Name="SizeMode" Header="计算方式" HorizontalAlignment="Stretch" SelectionChanged="ModeChanged">
-                            <ComboBoxItem Tag="Diagonal" Content="按目标英寸"/>
-                            <ComboBoxItem Tag="Fit" Content="按比例铺满 · 像素取整"/>
-                            <ComboBoxItem Tag="ExactFit" Content="按比例铺满 · 严格整数比"/>
-                            <ComboBoxItem Tag="Custom" Content="固定像素"/>
-                        </ComboBox>
-                        <Grid ColumnSpacing="10">
-                            <Grid.ColumnDefinitions><ColumnDefinition x:Name="InchesColumn" Width="*"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <TextBox x:Name="TargetInches" Header="目标画面对角线 (英寸)" TextChanged="SizeEdited"/>
-                            <ComboBox x:Name="RatioChoice" Grid.Column="1" Header="宽高比" HorizontalAlignment="Stretch" SelectionChanged="RatioChanged"/>
-                        </Grid>
-                        <TextBox x:Name="RatioText" Header="自定义宽高比" PlaceholderText="例如 19:10" Visibility="Collapsed" TextChanged="RatioTextChanged"/>
-                        <Grid x:Name="CustomInputs" ColumnSpacing="10" Visibility="Collapsed">
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <TextBox x:Name="WidthInput" Header="宽度 (px)" TextChanging="PixelsChanging"/>
-                            <TextBox x:Name="HeightInput" Grid.Column="1" Header="高度 (px)" TextChanging="PixelsChanging"/>
-                        </Grid>
-                        <TextBox x:Name="Diagonal" Header="面板对角线 (英寸)" TextChanged="SizeEdited"/>
-                        <StackPanel Orientation="Horizontal" Spacing="6">
-                            <Button x:Name="SaveProfile" Content="保存…" Click="SaveProfile_Click"/>
-                            <Button x:Name="CopyProfile" Content="另存为…" Click="SaveProfile_Click"/>
-                            <Button x:Name="DeleteProfile" Content="删除…" Click="DeleteProfile_Click"/>
-                        </StackPanel>
-                    </StackPanel></Border>
+
+        <Grid x:Name="TitleBand" Height="74" Background="#14201F" Padding="23,0,0,0">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="CaptionInset" Width="144"/></Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                <Image x:Name="TitleMark" Width="43" Height="43" AutomationProperties.AccessibilityView="Raw"/>
+                <StackPanel VerticalAlignment="Center" Spacing="1">
+                    <TextBlock Text="LIGHTS OUT" FontFamily="Bahnschrift SemiCondensed" FontWeight="Bold"
+                               FontSize="27" CharacterSpacing="70" Foreground="{StaticResource Ivory}"/>
+                    <TextBlock Text="游戏显示区域" FontSize="11" CharacterSpacing="145" Foreground="{StaticResource Muted}"/>
                 </StackPanel>
-                <StackPanel x:Name="PreviewPane" Grid.Column="1" Spacing="13">
-                    <Border Style="{StaticResource Card}"><StackPanel Spacing="11">
-                        <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
-                        <Viewbox Height="164" Stretch="Uniform">
-                            <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="Black">
-                                <Border x:Name="GameArea" BorderThickness="1" BorderBrush="#8BE8D5" Background="#245551">
-                                    <FontIcon Glyph="&#xE7F4;" Foreground="#BDF7E9"/>
-                                </Border>
-                            </Canvas>
-                        </Viewbox>
-                        <TextBlock x:Name="RequestSize" FontSize="21" FontWeight="SemiBold"/>
-                        <TextBlock x:Name="Dimensions" TextWrapping="Wrap" FontSize="12" Foreground="#A8B6C5"/>
-                        <TextBlock x:Name="BlackMargins" TextWrapping="Wrap" FontSize="12" Foreground="#A8B6C5"/>
-                    </StackPanel></Border>
-                    <Border Style="{StaticResource Card}"><StackPanel Spacing="10">
-                        <TextBlock Text="画面位置" Style="{StaticResource SectionHeading}"/>
-                        <Grid x:Name="AlignmentGrid" ColumnSpacing="5" RowSpacing="5">
-                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
-                        </Grid>
-                        <CheckBox x:Name="Clip" Content="将鼠标限制在游戏区域" Click="ClipEdited"/>
-                        <TextBlock Text="紧急恢复　Ctrl + Alt + Shift + F10" Foreground="#A8B6C5" FontSize="12" TextWrapping="Wrap"/>
-                    </StackPanel></Border>
+            </StackPanel>
+            <Viewbox x:Name="HeaderOrbit" Grid.Column="1" MaxWidth="285" Height="56" Stretch="Uniform"
+                     HorizontalAlignment="Right" Margin="18,0,10,0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Canvas Width="270" Height="56">
+                    <Path Data="M 0,36 L 270,36 M 123,8 L 123,51" Stroke="#42534C" StrokeThickness="1"/>
+                    <Path Data="M 5,47 C 69,47 110,39 152,21 S 232,4 264,8 M 7,51 C 85,51 124,40 162,25 S 227,8 268,12"
+                          Stroke="#738375" StrokeThickness="1"/>
+                    <Path Data="M 164,39 L 205,39 200,44 159,44 Z M 209,39 L 226,39 221,44 204,44 Z M 230,39 L 239,39 234,44 225,44 Z" Fill="#DC915F"/>
+                    <Ellipse Width="7" Height="7" Canvas.Left="119.5" Canvas.Top="28" Fill="#E9DDAD"/>
+                </Canvas>
+            </Viewbox>
+            <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="#46564D"/>
+        </Grid>
+
+        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+            <Grid x:Name="Body" Padding="22,16,22,16" ColumnSpacing="16" RowSpacing="14">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition x:Name="LeftCol" Width="1*"/><ColumnDefinition x:Name="RightCol" Width="1.08*"/></Grid.ColumnDefinitions>
+                <StackPanel x:Name="Inputs" Spacing="14">
+                    <Grid x:Name="TargetPlate">
+                        <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
+                        <StackPanel Padding="20,15,20,17" Spacing="10">
+                            <Grid>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="9">
+                                    <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Signal}"/>
+                                    <TextBlock Text="游戏与显示器" Style="{StaticResource SectionHeading}"/>
+                                </StackPanel>
+                                <Button x:Name="RefreshButton" HorizontalAlignment="Right" Padding="12,4" Click="Refresh_Click" CornerRadius="16">
+                                    <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE72C;" FontSize="12"/><TextBlock Text="刷新" FontSize="12"/></StackPanel>
+                                </Button>
+                            </Grid>
+                            <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择已打开的游戏" HorizontalAlignment="Stretch" SelectionChanged="Edited"/>
+                            <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
+                            <TextBox x:Name="Diagonal" Header="面板对角线 (英寸)" TextChanged="SizeEdited"/>
+                            <TextBlock Text="应用关灯前，请先将游戏切到窗口模式。" Style="{StaticResource Legend}"/>
+                        </StackPanel>
+                    </Grid>
+                    <Grid x:Name="SettingsPlate">
+                        <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
+                        <StackPanel Padding="20,16,20,18" Spacing="11">
+                            <StackPanel Orientation="Horizontal" Spacing="9">
+                                <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Signal}"/>
+                                <TextBlock Text="画面尺寸" Style="{StaticResource SectionHeading}"/>
+                            </StackPanel>
+                            <ComboBox x:Name="Presets" Header="尺寸预设" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
+                            <ToggleButton x:Name="EditToggle" HorizontalAlignment="Left" Padding="13,5" CornerRadius="15" Click="ToggleEditor_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="9">
+                                    <FontIcon x:Name="EditChevron" Glyph="&#xE70D;" FontSize="11"/>
+                                    <TextBlock Text="编辑尺寸与比例" FontSize="13"/>
+                                </StackPanel>
+                            </ToggleButton>
+                            <StackPanel x:Name="EditorFields" Spacing="10" Visibility="Collapsed">
+                                <ComboBox x:Name="SizeMode" Header="计算方式" HorizontalAlignment="Stretch" SelectionChanged="ModeChanged">
+                                    <ComboBoxItem Tag="Diagonal" Content="按目标英寸"/>
+                                    <ComboBoxItem Tag="Fit" Content="按比例铺满 · 像素取整"/>
+                                    <ComboBoxItem Tag="ExactFit" Content="按比例铺满 · 严格整数比"/>
+                                    <ComboBoxItem Tag="Custom" Content="固定像素"/>
+                                </ComboBox>
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition x:Name="InchesColumn" Width="*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="TargetInches" Header="目标画面对角线 (英寸)" TextChanged="SizeEdited"/>
+                                    <ComboBox x:Name="RatioChoice" Grid.Column="1" Header="宽高比" HorizontalAlignment="Stretch" SelectionChanged="RatioChanged"/>
+                                </Grid>
+                                <TextBox x:Name="RatioText" Header="自定义宽高比" PlaceholderText="例如 19:10" Visibility="Collapsed" TextChanged="RatioTextChanged"/>
+                                <Grid x:Name="CustomInputs" ColumnSpacing="10" Visibility="Collapsed">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                    <TextBox x:Name="WidthInput" Header="宽度 (px)" TextChanging="PixelsChanging"/>
+                                    <TextBox x:Name="HeightInput" Grid.Column="1" Header="高度 (px)" TextChanging="PixelsChanging"/>
+                                </Grid>
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <Button x:Name="SaveProfile" Content="保存…" Click="SaveProfile_Click"/>
+                                <Button x:Name="CopyProfile" Content="另存为…" Click="SaveProfile_Click"/>
+                                <Button x:Name="DeleteProfile" Content="删除…" Click="DeleteProfile_Click"/>
+                            </StackPanel>
+                        </StackPanel>
+                    </Grid>
+                </StackPanel>
+                <StackPanel x:Name="PreviewPane" Grid.Column="1" Spacing="14">
+                    <Grid x:Name="PreviewPlate">
+                        <local:PanelContour Face="#E6E2CF" Rim="#F3EFDD" Shoulder="43"/>
+                        <StackPanel Padding="20,15,20,16" Spacing="8">
+                            <Grid>
+                                <TextBlock Text="布局预览" FontWeight="SemiBold" FontSize="18" Foreground="#21312F"/>
+                                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Spacing="3" IsHitTestVisible="False">
+                                    <Border Width="23" Height="5" Background="#283F39"/><Border Width="12" Height="5" Background="#6A8071"/><Border Width="7" Height="5" Background="#AB704F"/>
+                                </StackPanel>
+                            </Grid>
+                            <Grid>
+                                <local:PanelContour Shoulder="24" Face="#283630" Rim="#44524C"/>
+                                <Grid x:Name="SupplyReel" Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="7,0,0,0"
+                                      RenderTransformOrigin=".5,.5" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                                    <Grid.RenderTransform><RotateTransform/></Grid.RenderTransform>
+                                    <Ellipse Fill="#172521" Stroke="#7F8A76"/>
+                                    <Path Data="M 6.5,2.5 V 5 M 9.96,8.5 L 7.8,7.25 M 3.04,8.5 L 5.2,7.25" Stroke="#C6BB9C" StrokeThickness="1.5"/>
+                                </Grid>
+                                <Grid x:Name="TakeUpReel" Width="13" Height="13" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"
+                                      RenderTransformOrigin=".5,.5" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                                    <Grid.RenderTransform><RotateTransform/></Grid.RenderTransform>
+                                    <Ellipse Fill="#172521" Stroke="#7F8A76"/>
+                                    <Path Data="M 6.5,2.5 V 5 M 9.96,8.5 L 7.8,7.25 M 3.04,8.5 L 5.2,7.25" Stroke="#C6BB9C" StrokeThickness="1.5"/>
+                                </Grid>
+                                <Viewbox Height="156" Stretch="Uniform" Margin="24,9">
+                                    <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#030706">
+                                        <Border x:Name="GameArea" Background="#1B3532" BorderBrush="#D3DCC1" BorderThickness="1">
+                                            <Grid>
+                                                <Viewbox Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                                                    <Canvas Width="256" Height="122">
+                                                        <Path Stroke="#3B544B" StrokeThickness=".65"
+                                                              Data="M 0,31 H 256 M 0,61 H 256 M 0,91 H 256 M 32,0 V 122 M 64,0 V 122 M 96,0 V 122 M 128,0 V 122 M 160,0 V 122 M 192,0 V 122 M 224,0 V 122"/>
+                                                        <Path Stroke="#91A38A" StrokeThickness=".8" Data="M 11,9 H 23 M 14,6 V 16 M 234,108 H 248 M 244,104 V 117 M 212,16 H 218 M 215,13 V 19 M 45,96 H 51 M 48,93 V 99"/>
+                                                        <Path Stroke="#789484" StrokeThickness="1.25" Data="M 25,106 C 58,77 151,30 217,17 C 241,12 246,20 215,43"/>
+                                                        <Ellipse Width="89" Height="89" Canvas.Left="88" Canvas.Top="16" Fill="#F5A166"/>
+                                                        <Path Fill="#D17F51" Data="M 89,53 C 104,58 144,64 175,44 C 169,87 128,117 98,85 Z"/>
+                                                        <Path Stroke="#1B3532" StrokeThickness="2.8" Data="M 93,83 Q 129,94 165,80 M 97,89 Q 125,100 158,89 M 107,98 Q 127,104 148,97"/>
+                                                        <Path Stroke="#EEE8C6" StrokeThickness="2.2" Data="M 215,43 C 179,75 89,111 45,113 C 26,114 17,113 25,106"/>
+                                                        <Path Stroke="#A8B9A0" StrokeThickness=".65" Data="M 220,44 C 170,89 71,122 29,117"/>
+                                                        <Path Fill="#F8ECC5" Data="M 182,19 L 184,25 191,27 184,29 182,36 180,29 173,27 180,25 Z"/>
+                                                    </Canvas>
+                                                </Viewbox>
+                                                <Border x:Name="ScanLine" Height="1.5" VerticalAlignment="Top" Background="#FAE6A9" Opacity="0" IsHitTestVisible="False">
+                                                    <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+                                                </Border>
+                                            </Grid>
+                                        </Border>
+                                    </Canvas>
+                                </Viewbox>
+                            </Grid>
+                            <TextBlock x:Name="RequestSize" FontFamily="Bahnschrift SemiCondensed" FontSize="30" FontWeight="Bold" CharacterSpacing="5" Foreground="#20302B"/>
+                            <TextBlock x:Name="Dimensions" FontSize="12" TextWrapping="Wrap" Foreground="#33463B"/>
+                            <TextBlock x:Name="BlackMargins" FontSize="12" TextWrapping="Wrap" Foreground="#4A594D"/>
+                        </StackPanel>
+                    </Grid>
+                    <Grid x:Name="PositionPlate">
+                        <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
+                        <StackPanel Padding="20,15,20,14" Spacing="8">
+                            <Grid>
+                                <TextBlock Text="画面位置" Style="{StaticResource SectionHeading}"/>
+                                <Path HorizontalAlignment="Right" VerticalAlignment="Center" Stroke="#8EAA97" StrokeThickness="1"
+                                      Data="M 0,4 H 62 M 2,0 V 7 M 12,2 V 6 M 22,2 V 6 M 32,0 V 7 M 42,2 V 6 M 52,2 V 6 M 62,0 V 7"/>
+                            </Grid>
+                            <Grid x:Name="AlignmentGrid" ColumnSpacing="5" RowSpacing="4">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            </Grid>
+                            <CheckBox x:Name="Clip" Content="将鼠标限制在游戏区域" Click="ClipEdited"/>
+                        </StackPanel>
+                    </Grid>
                 </StackPanel>
             </Grid>
         </ScrollViewer>
-        <Border Grid.Row="2" Background="#191F26" BorderThickness="0,1,0,0" BorderBrush="#323B46" Padding="24,12">
-            <StackPanel Spacing="9">
-                <TextBlock x:Name="Status" Text="请选择游戏窗口" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
-                <StackPanel x:Name="Actions" Orientation="Horizontal" Spacing="8">
-                    <Button x:Name="ApplyButton" Content="应用关灯" Style="{StaticResource AccentButtonStyle}" Click="Apply_Click"/>
-                    <Button x:Name="ShrinkButton" Content="应用并精简" Click="Apply_Click" ToolTipService.ToolTip="关灯成功后关闭设置，托盘只保留恢复并退出"/>
-                    <Button x:Name="PauseButton" Content="暂停 / 继续" Visibility="Collapsed" Click="Pause_Click"/>
-                    <Button x:Name="RestoreButton" Content="恢复窗口" Visibility="Collapsed" Click="Restore_Click"/>
+        <Border Grid.Row="2" Background="#1A2927" BorderThickness="0,1,0,0" BorderBrush="#495B51" Padding="24,12">
+            <Grid x:Name="CommandDeck" RowSpacing="6" ColumnSpacing="12">
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <StackPanel x:Name="StatusPanel" VerticalAlignment="Center" Spacing="3">
+                    <TextBlock x:Name="Status" Text="请选择游戏窗口" Foreground="{StaticResource Ivory}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                    <TextBlock Text="紧急恢复　Ctrl + Alt + Shift + F10" Style="{StaticResource Legend}"/>
                 </StackPanel>
-            </StackPanel>
+                <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
+                    <Button x:Name="ApplyButton" Content="应用关灯" Style="{StaticResource AccentButtonStyle}" Padding="20,8" CornerRadius="21" Click="Apply_Click"/>
+                    <Button x:Name="ShrinkButton" Content="应用并精简" Padding="17,8" CornerRadius="21" Click="Apply_Click" ToolTipService.ToolTip="成功应用后退出设置，托盘只保留恢复并退出"/>
+                    <Button x:Name="PauseButton" Content="暂停 / 继续" Visibility="Collapsed" CornerRadius="21" Click="Pause_Click"/>
+                    <Button x:Name="RestoreButton" Content="恢复窗口" Visibility="Collapsed" CornerRadius="21" Click="Restore_Click"/>
+                </StackPanel>
+            </Grid>
         </Border>
     </Grid>
 </Window>

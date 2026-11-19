@@ -28,12 +28,12 @@ try {
     # Windows 11 includes the .NET Framework compiler. This short-lived launcher keeps the
     # install root navigable and passes the local temp directory to WinUI before startup.
     $launcherCompiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
-    & $launcherCompiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /win32icon:assets\LightsOut.ico "/out:$stage\LightsOut.exe" scripts\PortableLauncher.cs
+    & $launcherCompiler /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll /win32manifest:scripts\launcher.manifest /win32icon:assets\LightsOut.ico "/out:$stage\LightsOut.exe" scripts\PortableLauncher.cs
     if ($LASTEXITCODE) { throw 'Launcher compilation failed.' }
     [IO.File]::WriteAllText((Join-Path $stage 'LightsOut.portable'), $version)
     Copy-Item -LiteralPath 'docs\portable.md' -Destination (Join-Path $stage '使用说明.md')
 
-    foreach ($required in @('LightsOut.exe','app\LightsOut.App.exe','app\size-presets.json','app\Microsoft.ui.xaml.dll','app\resources.pri','app\App.xbf','app\MainWindow.xbf','app\coreclr.dll','app\LightsOut.Host.exe','app\LightsOut.Host.deps.json','app\LightsOut.App.deps.json')) {
+    foreach ($required in @('LightsOut.exe','app\LightsOut.App.exe','app\Assets\Eclipse.png','app\Assets\LightsOut.ico','app\size-presets.json','app\Microsoft.ui.xaml.dll','app\resources.pri','app\App.xbf','app\MainWindow.xbf','app\coreclr.dll','app\LightsOut.Host.exe','app\LightsOut.Host.deps.json','app\LightsOut.App.deps.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) { throw "Missing release component: $required" }
     }
     $verifiedStage = (Resolve-Path -LiteralPath $stage).Path

@@ -30,9 +30,10 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ConfigureConsole();
         var dpi = DesktopCatalog.WindowDpi(WinRT.Interop.WindowNative.GetWindowHandle(this));
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var width = Math.Min(work.Width, (int)Math.Round(960 * dpi / 96d));
+        var width = Math.Min(work.Width, (int)Math.Round(1016 * dpi / 96d));
         var height = Math.Min(work.Height, (int)Math.Round(794 * dpi / 96d));
         AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
             work.Y + (work.Height - height) / 2, width, height));
@@ -43,7 +44,8 @@ public sealed partial class MainWindow : Window
         for (var i = 0; i < positions.Length; i++)
         {
             var button = new ToggleButton { Content = PositionNames[i], Tag = (Alignment)i,
-                HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0 };
+                HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 28,
+                Padding = new Thickness(3, 2, 3, 2), CornerRadius = new CornerRadius(14), FontSize = 13 };
             Grid.SetColumn(button, i % 3); Grid.SetRow(button, i / 3);
             button.Click += (_, _) => { alignment = (Alignment)button.Tag; Preview(); };
             AlignmentGrid.Children.Add(button);
@@ -86,8 +88,11 @@ public sealed partial class MainWindow : Window
     private void Adapt(bool narrow)
     {
         Grid.SetColumn(PreviewPane, narrow ? 0 : 1); Grid.SetRow(PreviewPane, narrow ? 1 : 0);
-        RightCol.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+        RightCol.Width = narrow ? new GridLength(0) : new GridLength(1.08, GridUnitType.Star);
         Body.ColumnSpacing = narrow ? 0 : 16;
+        Grid.SetColumn(Actions, narrow ? 0 : 1);
+        Grid.SetRow(Actions, narrow ? 1 : 0);
+        HeaderOrbit.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void RefreshChoices()
@@ -137,6 +142,7 @@ public sealed partial class MainWindow : Window
             GameArea.Width = size.Width * scale; GameArea.Height = size.Height * scale;
             Canvas.SetLeft(GameArea, (size.X - monitor.Bounds.X) * scale);
             Canvas.SetTop(GameArea, (size.Y - monitor.Bounds.Y) * scale);
+            UpdateScan(size);
             RequestSize.Text = $"{size.Width} × {size.Height} px";
             Dimensions.Text = $"{plan.AspectLabel}  ·  约 {plan.EstimatedDiagonalInches:F1} 英寸  ·  {plan.EstimatedWidthCm:F1} × {plan.EstimatedHeightCm:F1} cm";
             var cmPerPixel = plan.EstimatedWidthCm / size.Width;
@@ -150,6 +156,8 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             GameArea.Visibility = Visibility.Collapsed;
+            lastScanArea = null;
+            scan?.Stop();
             BlackMargins.Text = "";
             RequestSize.Text = "尺寸待确定"; inputError = Dimensions.Text = ex.Message;
         }
