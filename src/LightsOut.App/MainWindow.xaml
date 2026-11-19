@@ -2,16 +2,26 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:LightsOut.App" Title="Lights Out · 关灯">
-    <Grid x:Name="ConsoleRoot" RequestedTheme="Dark" Background="#14201F">
+    <Grid x:Name="ConsoleRoot" Background="#F3ECD9">
         <Grid.Resources>
-            <SolidColorBrush x:Key="Face" Color="#202F2C"/>
-            <SolidColorBrush x:Key="Edge" Color="#506058"/>
-            <SolidColorBrush x:Key="Ivory" Color="#F5EBD4"/>
-            <SolidColorBrush x:Key="Muted" Color="#BCC9BC"/>
-            <SolidColorBrush x:Key="Signal" Color="#FFA36D"/>
+            <SolidColorBrush x:Key="Face" Color="#FBF6E7"/>
+            <SolidColorBrush x:Key="Edge" Color="#C5BCA4"/>
+            <SolidColorBrush x:Key="Ink" Color="#292923"/>
+            <SolidColorBrush x:Key="Muted" Color="#5E5849"/>
+            <SolidColorBrush x:Key="Brick" Color="#AC4736"/>
+            <SolidColorBrush x:Key="Orange" Color="#E27937"/>
+            <SolidColorBrush x:Key="Gold" Color="#EDB545"/>
+            <ControlTemplate x:Key="ReelHub" TargetType="ContentControl">
+                <Grid Width="42" Height="42">
+                    <Ellipse Fill="#E9DDB8" Stroke="#191A17" StrokeThickness="2"/>
+                    <Ellipse Margin="3.5" Stroke="#B8A984" StrokeThickness="1"/>
+                    <Path Fill="#292B27" Data="M 15.9,9 L 18.5,8.2 L 19.3,12.2 L 22.7,12.2 L 23.5,8.2 L 26.1,9 L 28.8,10.6 L 30.8,12.5 L 27.8,15.1 L 29.5,18.1 L 33.3,16.8 L 33.9,19.4 L 33.9,22.6 L 33.3,25.2 L 29.5,23.9 L 27.8,26.9 L 30.8,29.5 L 28.8,31.4 L 26.1,33 L 23.5,33.8 L 22.7,29.8 L 19.3,29.8 L 18.5,33.8 L 15.9,33 L 13.2,31.4 L 11.2,29.5 L 14.2,26.9 L 12.5,23.9 L 8.7,25.2 L 8.1,22.6 L 8.1,19.4 L 8.7,16.8 L 12.5,18.1 L 14.2,15.1 L 11.2,12.5 L 13.2,10.6 Z"/>
+                    <Ellipse Width="9" Height="9" Stroke="#4C4D45"/>
+                </Grid>
+            </ControlTemplate>
             <Style x:Key="SectionHeading" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="SemiBold"/>
-                <Setter Property="Foreground" Value="{StaticResource Ivory}"/>
+                <Setter Property="Foreground" Value="{StaticResource Ink}"/>
             </Style>
             <Style x:Key="Legend" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{StaticResource Muted}"/>
@@ -20,27 +30,25 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-        <Grid x:Name="TitleBand" Height="74" Background="#14201F" Padding="23,0,0,0">
+        <Grid x:Name="TitleBand" Height="74" Background="#F3ECD9" Padding="23,0,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="CaptionInset" Width="144"/></Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
                 <Image x:Name="TitleMark" Width="43" Height="43" AutomationProperties.AccessibilityView="Raw"/>
                 <StackPanel VerticalAlignment="Center" Spacing="1">
                     <TextBlock Text="LIGHTS OUT" FontFamily="Bahnschrift SemiCondensed" FontWeight="Bold"
-                               FontSize="27" CharacterSpacing="70" Foreground="{StaticResource Ivory}"/>
+                               FontSize="27" CharacterSpacing="70" Foreground="{StaticResource Ink}"/>
                     <TextBlock Text="游戏显示区域" FontSize="11" CharacterSpacing="145" Foreground="{StaticResource Muted}"/>
                 </StackPanel>
             </StackPanel>
-            <Viewbox x:Name="HeaderOrbit" Grid.Column="1" MaxWidth="285" Height="56" Stretch="Uniform"
-                     HorizontalAlignment="Right" Margin="18,0,10,0" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                <Canvas Width="270" Height="56">
-                    <Path Data="M 0,36 L 270,36 M 123,8 L 123,51" Stroke="#42534C" StrokeThickness="1"/>
-                    <Path Data="M 5,47 C 69,47 110,39 152,21 S 232,4 264,8 M 7,51 C 85,51 124,40 162,25 S 227,8 268,12"
-                          Stroke="#738375" StrokeThickness="1"/>
-                    <Path Data="M 164,39 L 205,39 200,44 159,44 Z M 209,39 L 226,39 221,44 204,44 Z M 230,39 L 239,39 234,44 225,44 Z" Fill="#DC915F"/>
-                    <Ellipse Width="7" Height="7" Canvas.Left="119.5" Canvas.Top="28" Fill="#E9DDAD"/>
+            <Viewbox Grid.Column="1" Height="44" Stretch="Fill" Margin="18,0,12,0"
+                     IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Canvas Width="450" Height="44">
+                    <Path Fill="{StaticResource Brick}" Data="M 0,22 H 170 C 213,22 220,2 264,2 H 450 V 9 H 264 C 220,9 213,29 170,29 H 0 Z"/>
+                    <Path Fill="{StaticResource Orange}" Data="M 0,29 H 170 C 213,29 220,9 264,9 H 450 V 16 H 264 C 220,16 213,36 170,36 H 0 Z"/>
+                    <Path Fill="{StaticResource Gold}" Data="M 0,36 H 170 C 213,36 220,16 264,16 H 450 V 23 H 264 C 220,23 213,43 170,43 H 0 Z"/>
                 </Canvas>
             </Viewbox>
-            <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="#46564D"/>
+            <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
         </Grid>
 
         <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
@@ -53,7 +61,7 @@
                         <StackPanel Padding="20,15,20,17" Spacing="10">
                             <Grid>
                                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="9">
-                                    <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Signal}"/>
+                                    <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Brick}"/>
                                     <TextBlock Text="游戏与显示器" Style="{StaticResource SectionHeading}"/>
                                 </StackPanel>
                                 <Button x:Name="RefreshButton" HorizontalAlignment="Right" Padding="12,4" Click="Refresh_Click" CornerRadius="16">
@@ -70,7 +78,7 @@
                         <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
                         <StackPanel Padding="20,16,20,18" Spacing="11">
                             <StackPanel Orientation="Horizontal" Spacing="9">
-                                <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Signal}"/>
+                                <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Brick}"/>
                                 <TextBlock Text="画面尺寸" Style="{StaticResource SectionHeading}"/>
                             </StackPanel>
                             <ComboBox x:Name="Presets" Header="尺寸预设" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
@@ -109,55 +117,90 @@
                 </StackPanel>
                 <StackPanel x:Name="PreviewPane" Grid.Column="1" Spacing="14">
                     <Grid x:Name="PreviewPlate">
-                        <local:PanelContour Face="#E6E2CF" Rim="#F3EFDD" Shoulder="43"/>
+                        <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}" Shoulder="43"/>
                         <StackPanel Padding="20,15,20,16" Spacing="8">
                             <Grid>
-                                <TextBlock Text="布局预览" FontWeight="SemiBold" FontSize="18" Foreground="#21312F"/>
-                                <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal" Spacing="3" IsHitTestVisible="False">
-                                    <Border Width="23" Height="5" Background="#283F39"/><Border Width="12" Height="5" Background="#6A8071"/><Border Width="7" Height="5" Background="#AB704F"/>
-                                </StackPanel>
+                                <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
                             </Grid>
-                            <Grid>
-                                <local:PanelContour Shoulder="24" Face="#283630" Rim="#44524C"/>
-                                <Grid x:Name="SupplyReel" Width="13" Height="13" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="7,0,0,0"
-                                      RenderTransformOrigin=".5,.5" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                                    <Grid.RenderTransform><RotateTransform/></Grid.RenderTransform>
-                                    <Ellipse Fill="#172521" Stroke="#7F8A76"/>
-                                    <Path Data="M 6.5,2.5 V 5 M 9.96,8.5 L 7.8,7.25 M 3.04,8.5 L 5.2,7.25" Stroke="#C6BB9C" StrokeThickness="1.5"/>
-                                </Grid>
-                                <Grid x:Name="TakeUpReel" Width="13" Height="13" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,7,0"
-                                      RenderTransformOrigin=".5,.5" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                                    <Grid.RenderTransform><RotateTransform/></Grid.RenderTransform>
-                                    <Ellipse Fill="#172521" Stroke="#7F8A76"/>
-                                    <Path Data="M 6.5,2.5 V 5 M 9.96,8.5 L 7.8,7.25 M 3.04,8.5 L 5.2,7.25" Stroke="#C6BB9C" StrokeThickness="1.5"/>
-                                </Grid>
-                                <Viewbox Height="156" Stretch="Uniform" Margin="24,9">
-                                    <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#030706">
-                                        <Border x:Name="GameArea" Background="#1B3532" BorderBrush="#D3DCC1" BorderThickness="1">
-                                            <Grid>
-                                                <Viewbox Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                                                    <Canvas Width="256" Height="122">
-                                                        <Path Stroke="#3B544B" StrokeThickness=".65"
-                                                              Data="M 0,31 H 256 M 0,61 H 256 M 0,91 H 256 M 32,0 V 122 M 64,0 V 122 M 96,0 V 122 M 128,0 V 122 M 160,0 V 122 M 192,0 V 122 M 224,0 V 122"/>
-                                                        <Path Stroke="#91A38A" StrokeThickness=".8" Data="M 11,9 H 23 M 14,6 V 16 M 234,108 H 248 M 244,104 V 117 M 212,16 H 218 M 215,13 V 19 M 45,96 H 51 M 48,93 V 99"/>
-                                                        <Path Stroke="#789484" StrokeThickness="1.25" Data="M 25,106 C 58,77 151,30 217,17 C 241,12 246,20 215,43"/>
-                                                        <Ellipse Width="89" Height="89" Canvas.Left="88" Canvas.Top="16" Fill="#F5A166"/>
-                                                        <Path Fill="#D17F51" Data="M 89,53 C 104,58 144,64 175,44 C 169,87 128,117 98,85 Z"/>
-                                                        <Path Stroke="#1B3532" StrokeThickness="2.8" Data="M 93,83 Q 129,94 165,80 M 97,89 Q 125,100 158,89 M 107,98 Q 127,104 148,97"/>
-                                                        <Path Stroke="#EEE8C6" StrokeThickness="2.2" Data="M 215,43 C 179,75 89,111 45,113 C 26,114 17,113 25,106"/>
-                                                        <Path Stroke="#A8B9A0" StrokeThickness=".65" Data="M 220,44 C 170,89 71,122 29,117"/>
-                                                        <Path Fill="#F8ECC5" Data="M 182,19 L 184,25 191,27 184,29 182,36 180,29 173,27 180,25 Z"/>
-                                                    </Canvas>
-                                                </Viewbox>
-                                                <Border x:Name="ScanLine" Height="1.5" VerticalAlignment="Top" Background="#FAE6A9" Opacity="0" IsHitTestVisible="False">
-                                                    <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+                            <Viewbox Stretch="Uniform" MaxHeight="240" HorizontalAlignment="Stretch">
+                                <Canvas x:Name="CassetteFace" Width="420" Height="225" IsHitTestVisible="False">
+                                    <!-- Moulded shell, inset paper label and its three printed bands. -->
+                                    <Rectangle Width="420" Height="225" RadiusX="14" RadiusY="14" Fill="#282A27"/>
+                                    <Rectangle Canvas.Left="3" Canvas.Top="3" Width="414" Height="219" RadiusX="12" RadiusY="12"
+                                               Fill="#373935" Stroke="#65645B"/>
+                                    <Rectangle Canvas.Left="15" Canvas.Top="13" Width="390" Height="155" RadiusX="8" RadiusY="8"
+                                               Fill="#F3E5C6" Stroke="#171B18"/>
+                                    <Path Fill="{StaticResource Brick}" Data="M 16,148 H 404 V 154 H 16 Z"/>
+                                    <Path Fill="{StaticResource Orange}" Data="M 16,154 H 404 V 160 H 16 Z"/>
+                                    <Path Fill="{StaticResource Gold}" Data="M 16,160 H 404 Q 404,167 398,167 H 22 Q 16,167 16,160 Z"/>
+                                    <TextBlock x:Name="RequestSize" Canvas.Left="27" Canvas.Top="14" Width="276" FontSize="23"
+                                               FontFamily="Bahnschrift SemiCondensed" FontWeight="Bold" Foreground="#2A2B26"/>
+                                    <Path Stroke="#8F846E" Data="M 309,36 H 391 M 310,29 V 35 M 320,32 V 35 M 330,32 V 35 M 340,32 V 35 M 350,29 V 35 M 360,32 V 35 M 370,32 V 35 M 380,32 V 35 M 390,29 V 35"/>
+
+                                    <!-- The two tape packs sit behind the smoked window. Only their keyed hubs rotate. -->
+                                    <Rectangle Canvas.Left="23" Canvas.Top="42" Width="374" Height="104" RadiusX="48" RadiusY="48"
+                                               Fill="#242722" Stroke="#A59B7F" StrokeThickness="2"/>
+                                    <Ellipse Canvas.Left="32" Canvas.Top="57" Width="78" Height="78" Fill="#513C31" Stroke="#141714" StrokeThickness="2"/>
+                                    <Ellipse Canvas.Left="36" Canvas.Top="61" Width="70" Height="70" Stroke="#836954"/>
+                                    <Ellipse Canvas.Left="40" Canvas.Top="65" Width="62" Height="62" Stroke="#443328"/>
+                                    <Ellipse Canvas.Left="44" Canvas.Top="69" Width="54" Height="54" Stroke="#9B7A5C"/>
+                                    <Ellipse Canvas.Left="320" Canvas.Top="67" Width="58" Height="58" Fill="#594233" Stroke="#131613" StrokeThickness="2"/>
+                                    <Ellipse Canvas.Left="324" Canvas.Top="71" Width="50" Height="50" Stroke="#927258"/>
+                                    <ContentControl x:Name="SupplyReel" Canvas.Left="50" Canvas.Top="75" Width="42" Height="42"
+                                             Template="{StaticResource ReelHub}" RenderTransformOrigin=".5,.5" IsTabStop="False" AutomationProperties.AccessibilityView="Raw">
+                                        <ContentControl.RenderTransform><RotateTransform/></ContentControl.RenderTransform>
+                                    </ContentControl>
+                                    <ContentControl x:Name="TakeUpReel" Canvas.Left="328" Canvas.Top="75" Width="42" Height="42"
+                                             Template="{StaticResource ReelHub}" RenderTransformOrigin=".5,.5" IsTabStop="False" AutomationProperties.AccessibilityView="Raw">
+                                        <ContentControl.RenderTransform><RotateTransform/></ContentControl.RenderTransform>
+                                    </ContentControl>
+
+                                    <!-- The physical screen, including the measured black margins, fits in the central aperture. -->
+                                    <Rectangle Canvas.Left="114" Canvas.Top="44" Width="192" Height="100" RadiusX="3" RadiusY="3"
+                                               Fill="#46463C" Stroke="#181B17"/>
+                                    <Grid Canvas.Left="117" Canvas.Top="47" Width="186" Height="94">
+                                        <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#030706">
+                                                <Border x:Name="GameArea" Background="#1B3532" BorderBrush="#D3DCC1" BorderThickness="1">
+                                                    <Grid>
+                                                        <Viewbox Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                                                            <Canvas Width="256" Height="122">
+                                                                <Path Stroke="#3B544B" StrokeThickness=".65"
+                                                                      Data="M 0,31 H 256 M 0,61 H 256 M 0,91 H 256 M 32,0 V 122 M 64,0 V 122 M 96,0 V 122 M 128,0 V 122 M 160,0 V 122 M 192,0 V 122 M 224,0 V 122"/>
+                                                                <Path Stroke="#91A38A" StrokeThickness=".8" Data="M 11,9 H 23 M 14,6 V 16 M 234,108 H 248 M 244,104 V 117 M 212,16 H 218 M 215,13 V 19 M 45,96 H 51 M 48,93 V 99"/>
+                                                                <Path Stroke="#789484" StrokeThickness="1.25" Data="M 25,106 C 58,77 151,30 217,17 C 241,12 246,20 215,43"/>
+                                                                <Ellipse Width="89" Height="89" Canvas.Left="88" Canvas.Top="16" Fill="#F5A166"/>
+                                                                <Path Fill="#D17F51" Data="M 89,53 C 104,58 144,64 175,44 C 169,87 128,117 98,85 Z"/>
+                                                                <Path Stroke="#1B3532" StrokeThickness="2.8" Data="M 93,83 Q 129,94 165,80 M 97,89 Q 125,100 158,89 M 107,98 Q 127,104 148,97"/>
+                                                                <Path Stroke="#EEE8C6" StrokeThickness="2.2" Data="M 215,43 C 179,75 89,111 45,113 C 26,114 17,113 25,106"/>
+                                                                <Path Stroke="#A8B9A0" StrokeThickness=".65" Data="M 220,44 C 170,89 71,122 29,117"/>
+                                                                <Path Fill="#F8ECC5" Data="M 182,19 L 184,25 191,27 184,29 182,36 180,29 173,27 180,25 Z"/>
+                                                            </Canvas>
+                                                        </Viewbox>
+                                                        <Border x:Name="ScanLine" Height="1.5" VerticalAlignment="Top" Background="#FAE6A9" Opacity="0" IsHitTestVisible="False">
+                                                            <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
+                                                        </Border>
+                                                    </Grid>
                                                 </Border>
-                                            </Grid>
-                                        </Border>
-                                    </Canvas>
-                                </Viewbox>
-                            </Grid>
-                            <TextBlock x:Name="RequestSize" FontFamily="Bahnschrift SemiCondensed" FontSize="30" FontWeight="Bold" CharacterSpacing="5" Foreground="#20302B"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                    </Grid>
+
+                                    <!-- Capstan holes, guide rollers and the exposed run of tape at the playback head. -->
+                                    <Path Fill="#484A43" Stroke="#1C201C" StrokeThickness="1.5"
+                                          Data="M 57,221 L 73,178 Q 75,173 81,173 H 339 Q 345,173 347,178 L 363,221 Z"/>
+                                    <Path Stroke="#74746A" Data="M 62,217 L 77,180 Q 78,177 83,177 H 337 Q 342,177 343,181 L 357,217"/>
+                                    <Path Stroke="#C49566" StrokeThickness="2.5" Data="M 81,180 L 91,201 Q 93,205 98,205 H 322 Q 327,205 329,201 L 339,180"/>
+                                    <Ellipse Canvas.Left="89" Canvas.Top="191" Width="14" Height="14" Fill="#1A1C18" Stroke="#A7A28B"/>
+                                    <Ellipse Canvas.Left="317" Canvas.Top="191" Width="14" Height="14" Fill="#1A1C18" Stroke="#A7A28B"/>
+                                    <Ellipse Canvas.Left="132" Canvas.Top="193" Width="10" Height="10" Fill="#181B17" Stroke="#999681"/>
+                                    <Ellipse Canvas.Left="278" Canvas.Top="193" Width="10" Height="10" Fill="#181B17" Stroke="#999681"/>
+                                    <Rectangle Canvas.Left="193" Canvas.Top="197" Width="34" Height="7" RadiusX="2" RadiusY="2" Fill="#ACA087"/>
+                                    <Path Stroke="#62645A" StrokeThickness="1.5" Data="M 14,180 H 61 M 14,185 H 59 M 14,190 H 57 M 359,180 H 406 M 361,185 H 406 M 363,190 H 406"/>
+                                    <Path Fill="#716F60" Stroke="#22251F" Data="M 5,10 A 4,4 0 1 0 13,10 A 4,4 0 1 0 5,10 Z M 407,10 A 4,4 0 1 0 415,10 A 4,4 0 1 0 407,10 Z M 6,214 A 4,4 0 1 0 14,214 A 4,4 0 1 0 6,214 Z M 406,214 A 4,4 0 1 0 414,214 A 4,4 0 1 0 406,214 Z"/>
+                                    <Path Stroke="#272922" StrokeThickness="1.2" Data="M 7,12 L 11,8 M 409,8 L 413,12 M 8,216 L 12,212 M 408,216 L 412,212"/>
+                                </Canvas>
+                            </Viewbox>
                             <TextBlock x:Name="Dimensions" FontSize="12" TextWrapping="Wrap" Foreground="#33463B"/>
                             <TextBlock x:Name="BlackMargins" FontSize="12" TextWrapping="Wrap" Foreground="#4A594D"/>
                         </StackPanel>
@@ -180,12 +223,12 @@
                 </StackPanel>
             </Grid>
         </ScrollViewer>
-        <Border Grid.Row="2" Background="#1A2927" BorderThickness="0,1,0,0" BorderBrush="#495B51" Padding="24,12">
+        <Border Grid.Row="2" Background="#F6EFD9" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Edge}" Padding="24,12">
             <Grid x:Name="CommandDeck" RowSpacing="6" ColumnSpacing="12">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <StackPanel x:Name="StatusPanel" VerticalAlignment="Center" Spacing="3">
-                    <TextBlock x:Name="Status" Text="请选择游戏窗口" Foreground="{StaticResource Ivory}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
+                    <TextBlock x:Name="Status" Text="请选择游戏窗口" Foreground="{StaticResource Ink}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                     <TextBlock Text="紧急恢复　Ctrl + Alt + Shift + F10" Style="{StaticResource Legend}"/>
                 </StackPanel>
                 <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">

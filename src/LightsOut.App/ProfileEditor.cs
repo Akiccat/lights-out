@@ -202,7 +202,7 @@ public sealed partial class MainWindow
 
     private ContentDialog ProfileDialog(string title, string action, object content) => new()
     {
-        XamlRoot = Body.XamlRoot, RequestedTheme = ElementTheme.Dark, Title = title, Content = content,
+        XamlRoot = Body.XamlRoot, RequestedTheme = Body.ActualTheme, Title = title, Content = content,
         PrimaryButtonText = action, CloseButtonText = "取消"
     };
 

@@ -35,11 +35,11 @@ public sealed partial class MainWindow
             var bar = AppWindow.TitleBar;
             bar.PreferredHeightOption = TitleBarHeightOption.Tall;
             bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
-            bar.ButtonForegroundColor = Color.FromArgb(255, 245, 235, 212);
-            bar.ButtonInactiveForegroundColor = Color.FromArgb(255, 171, 186, 174);
-            bar.ButtonHoverBackgroundColor = Color.FromArgb(255, 55, 73, 65);
-            bar.ButtonPressedBackgroundColor = Color.FromArgb(255, 78, 91, 76);
-            bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = Color.FromArgb(255, 255, 238, 211);
+            bar.ButtonForegroundColor = Color.FromArgb(255, 41, 41, 35);
+            bar.ButtonInactiveForegroundColor = Color.FromArgb(255, 112, 106, 90);
+            bar.ButtonHoverBackgroundColor = Color.FromArgb(255, 225, 215, 190);
+            bar.ButtonPressedBackgroundColor = Color.FromArgb(255, 209, 197, 169);
+            bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = bar.ButtonForegroundColor;
             AppWindow.Changed += (_, change) =>
             {
                 if (change.DidSizeChange || change.DidPresenterChange) UpdateCaptionInset();
@@ -108,8 +108,9 @@ public sealed partial class MainWindow
         scan = new Storyboard();
         AddTween(scan, ScanLine.RenderTransform, "Y", 0, Math.Max(0, GameArea.Height - 4), 520);
         AddTween(scan, ScanLine, "Opacity", .95, 0, 520);
-        AddTween(scan, SupplyReel.RenderTransform, "Angle", 0, 120, 430);
-        AddTween(scan, TakeUpReel.RenderTransform, "Angle", 0, 120, 500);
+        // The fuller supply spool turns more slowly. Both end on a whole tooth.
+        AddTween(scan, SupplyReel.RenderTransform, "Angle", 0, 180, 570);
+        AddTween(scan, TakeUpReel.RenderTransform, "Angle", 0, 240, 570);
         scan.Begin();
     }
 

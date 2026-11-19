@@ -92,7 +92,6 @@ public sealed partial class MainWindow : Window
         Body.ColumnSpacing = narrow ? 0 : 16;
         Grid.SetColumn(Actions, narrow ? 0 : 1);
         Grid.SetRow(Actions, narrow ? 1 : 0);
-        HeaderOrbit.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void RefreshChoices()
