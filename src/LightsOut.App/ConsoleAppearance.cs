@@ -20,13 +20,9 @@ public sealed partial class MainWindow
     {
         var assets = Path.Combine(AppContext.BaseDirectory, "Assets");
         AppWindow.SetIcon(Path.Combine(assets, "LightsOut.ico"));
-        using (var file = File.OpenRead(Path.Combine(assets, "Eclipse.png")))
-        using (var stream = file.AsRandomAccessStream())
-        {
-            var image = new BitmapImage();
-            image.SetSource(stream);
-            TitleMark.Source = image;
-        }
+        TitleMark.Source = ReadBitmap(Path.Combine(assets, "Eclipse.png"));
+        ChassisImage.Source = ReadBitmap(Path.Combine(assets, "CrtChassis.png"));
+        PhosphorImage.Source = ReadBitmap(Path.Combine(assets, "CrtPhosphor.png"));
 
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
@@ -47,6 +43,15 @@ public sealed partial class MainWindow
         }
         ConsoleRoot.Loaded += ConsoleLoaded;
         Closed += (_, _) => { arrival?.Stop(); scan?.Stop(); };
+    }
+
+    private static BitmapImage ReadBitmap(string path)
+    {
+        using var file = File.OpenRead(path);
+        using var stream = file.AsRandomAccessStream();
+        var image = new BitmapImage();
+        image.SetSource(stream);
+        return image;
     }
 
     private void UpdateCaptionInset()
