@@ -11,14 +11,6 @@
             <SolidColorBrush x:Key="Brick" Color="#AC4736"/>
             <SolidColorBrush x:Key="Orange" Color="#E27937"/>
             <SolidColorBrush x:Key="Gold" Color="#EDB545"/>
-            <ControlTemplate x:Key="ReelHub" TargetType="ContentControl">
-                <Grid Width="42" Height="42">
-                    <Ellipse Fill="#E9DDB8" Stroke="#191A17" StrokeThickness="2"/>
-                    <Ellipse Margin="3.5" Stroke="#B8A984" StrokeThickness="1"/>
-                    <Path Fill="#292B27" Data="M 15.9,9 L 18.5,8.2 L 19.3,12.2 L 22.7,12.2 L 23.5,8.2 L 26.1,9 L 28.8,10.6 L 30.8,12.5 L 27.8,15.1 L 29.5,18.1 L 33.3,16.8 L 33.9,19.4 L 33.9,22.6 L 33.3,25.2 L 29.5,23.9 L 27.8,26.9 L 30.8,29.5 L 28.8,31.4 L 26.1,33 L 23.5,33.8 L 22.7,29.8 L 19.3,29.8 L 18.5,33.8 L 15.9,33 L 13.2,31.4 L 11.2,29.5 L 14.2,26.9 L 12.5,23.9 L 8.7,25.2 L 8.1,22.6 L 8.1,19.4 L 8.7,16.8 L 12.5,18.1 L 14.2,15.1 L 11.2,12.5 L 13.2,10.6 Z"/>
-                    <Ellipse Width="9" Height="9" Stroke="#4C4D45"/>
-                </Grid>
-            </ControlTemplate>
             <Style x:Key="SectionHeading" TargetType="TextBlock">
                 <Setter Property="FontSize" Value="18"/><Setter Property="FontWeight" Value="SemiBold"/>
                 <Setter Property="Foreground" Value="{StaticResource Ink}"/>
@@ -40,14 +32,12 @@
                     <TextBlock Text="游戏显示区域" FontSize="11" CharacterSpacing="145" Foreground="{StaticResource Muted}"/>
                 </StackPanel>
             </StackPanel>
-            <Viewbox Grid.Column="1" Height="44" Stretch="Fill" Margin="18,0,12,0"
-                     IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                <Canvas Width="450" Height="44">
-                    <Path Fill="{StaticResource Brick}" Data="M 0,22 H 170 C 213,22 220,2 264,2 H 450 V 9 H 264 C 220,9 213,29 170,29 H 0 Z"/>
-                    <Path Fill="{StaticResource Orange}" Data="M 0,29 H 170 C 213,29 220,9 264,9 H 450 V 16 H 264 C 220,16 213,36 170,36 H 0 Z"/>
-                    <Path Fill="{StaticResource Gold}" Data="M 0,36 H 170 C 213,36 220,16 264,16 H 450 V 23 H 264 C 220,23 213,43 170,43 H 0 Z"/>
-                </Canvas>
-            </Viewbox>
+            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="18,0,12,0"
+                        IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                <Border Height="5" Background="{StaticResource Brick}"/>
+                <Border Height="5" Background="{StaticResource Orange}"/>
+                <Border Height="5" Background="{StaticResource Gold}"/>
+            </StackPanel>
             <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
         </Grid>
 
@@ -119,65 +109,79 @@
                     <Grid x:Name="PreviewPlate">
                         <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}" Shoulder="43"/>
                         <StackPanel Padding="20,15,20,16" Spacing="8">
-                            <Grid>
-                                <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
-                            </Grid>
-                            <Viewbox Stretch="Uniform" MaxHeight="240" HorizontalAlignment="Stretch">
-                                <Canvas x:Name="CassetteFace" Width="420" Height="225" IsHitTestVisible="False">
-                                    <!-- Moulded shell, inset paper label and its three printed bands. -->
-                                    <Rectangle Width="420" Height="225" RadiusX="14" RadiusY="14" Fill="#282A27"/>
-                                    <Rectangle Canvas.Left="3" Canvas.Top="3" Width="414" Height="219" RadiusX="12" RadiusY="12"
-                                               Fill="#373935" Stroke="#65645B"/>
-                                    <Rectangle Canvas.Left="15" Canvas.Top="13" Width="390" Height="155" RadiusX="8" RadiusY="8"
-                                               Fill="#F3E5C6" Stroke="#171B18"/>
-                                    <Path Fill="{StaticResource Brick}" Data="M 16,148 H 404 V 154 H 16 Z"/>
-                                    <Path Fill="{StaticResource Orange}" Data="M 16,154 H 404 V 160 H 16 Z"/>
-                                    <Path Fill="{StaticResource Gold}" Data="M 16,160 H 404 Q 404,167 398,167 H 22 Q 16,167 16,160 Z"/>
-                                    <TextBlock x:Name="RequestSize" Canvas.Left="27" Canvas.Top="14" Width="276" FontSize="23"
-                                               FontFamily="Bahnschrift SemiCondensed" FontWeight="Bold" Foreground="#2A2B26"/>
-                                    <Path Stroke="#8F846E" Data="M 309,36 H 391 M 310,29 V 35 M 320,32 V 35 M 330,32 V 35 M 340,32 V 35 M 350,29 V 35 M 360,32 V 35 M 370,32 V 35 M 380,32 V 35 M 390,29 V 35"/>
+                            <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
+                            <Viewbox Stretch="Uniform" MaxHeight="265">
+                                <Canvas x:Name="CrtMonitor" Width="326" Height="280" IsHitTestVisible="False">
+                                    <!-- The pedestal, cabinet and tube share a straight-on centreline. -->
+                                    <Ellipse Canvas.Left="49" Canvas.Top="266" Width="228" Height="10" Fill="#17000000"/>
+                                    <Path Fill="#998E78" Data="M 109,238 H 217 V 258 Q 211,265 163,265 Q 115,265 109,258 Z"/>
+                                    <Path Fill="#BFB29A" Data="M 109,250 Q 135,255 163,255 Q 191,255 217,250 V 257 Q 188,262 163,262 Q 137,262 109,257 Z"/>
+                                    <Path Stroke="#918570" Data="M 60,263 Q 61,260 70,259 L 109,254 Q 163,260 217,254 L 256,259 Q 265,260 266,263 V 268 Q 265,271 258,271 H 68 Q 61,271 60,268 Z">
+                                        <Path.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                <GradientStop Offset="0" Color="#E6DBC1"/><GradientStop Offset=".65" Color="#CCBFA5"/><GradientStop Offset="1" Color="#AB9E86"/>
+                                            </LinearGradientBrush>
+                                        </Path.Fill>
+                                    </Path>
+                                    <Path Stroke="#F1E8D4" Data="M 65,263 H 261"/>
 
-                                    <!-- The two tape packs sit behind the smoked window. Only their keyed hubs rotate. -->
-                                    <Rectangle Canvas.Left="23" Canvas.Top="42" Width="374" Height="104" RadiusX="48" RadiusY="48"
-                                               Fill="#242722" Stroke="#A59B7F" StrokeThickness="2"/>
-                                    <Ellipse Canvas.Left="32" Canvas.Top="57" Width="78" Height="78" Fill="#513C31" Stroke="#141714" StrokeThickness="2"/>
-                                    <Ellipse Canvas.Left="36" Canvas.Top="61" Width="70" Height="70" Stroke="#836954"/>
-                                    <Ellipse Canvas.Left="40" Canvas.Top="65" Width="62" Height="62" Stroke="#443328"/>
-                                    <Ellipse Canvas.Left="44" Canvas.Top="69" Width="54" Height="54" Stroke="#9B7A5C"/>
-                                    <Ellipse Canvas.Left="320" Canvas.Top="67" Width="58" Height="58" Fill="#594233" Stroke="#131613" StrokeThickness="2"/>
-                                    <Ellipse Canvas.Left="324" Canvas.Top="71" Width="50" Height="50" Stroke="#927258"/>
-                                    <ContentControl x:Name="SupplyReel" Canvas.Left="50" Canvas.Top="75" Width="42" Height="42"
-                                             Template="{StaticResource ReelHub}" RenderTransformOrigin=".5,.5" IsTabStop="False" AutomationProperties.AccessibilityView="Raw">
-                                        <ContentControl.RenderTransform><RotateTransform/></ContentControl.RenderTransform>
-                                    </ContentControl>
-                                    <ContentControl x:Name="TakeUpReel" Canvas.Left="328" Canvas.Top="75" Width="42" Height="42"
-                                             Template="{StaticResource ReelHub}" RenderTransformOrigin=".5,.5" IsTabStop="False" AutomationProperties.AccessibilityView="Raw">
-                                        <ContentControl.RenderTransform><RotateTransform/></ContentControl.RenderTransform>
-                                    </ContentControl>
+                                    <Rectangle Canvas.Left="5" Canvas.Top="3" Width="316" Height="244" RadiusX="15" RadiusY="15" Stroke="#9F947F" StrokeThickness="1.2">
+                                        <Rectangle.Fill>
+                                            <LinearGradientBrush StartPoint="0,0" EndPoint=".25,1">
+                                                <GradientStop Offset="0" Color="#F1E8D1"/><GradientStop Offset=".56" Color="#E3D8BE"/>
+                                                <GradientStop Offset=".94" Color="#D4C7AD"/><GradientStop Offset="1" Color="#BAAD94"/>
+                                            </LinearGradientBrush>
+                                        </Rectangle.Fill>
+                                    </Rectangle>
+                                    <Path Stroke="#FFF6DF" StrokeThickness="1.4" Data="M 8,223 V 21 Q 8,7 21,7 H 304"/>
+                                    <Path Stroke="#AEA18A" Data="M 11,238 Q 14,243 23,243 H 303 Q 314,243 316,234"/>
+                                    <!-- A shaded, recessed bezel surrounds the domed green glass. -->
+                                    <Path Data="M 35,13 C 95,10 231,10 291,13 Q 307,14 309,30 C 313,67 313,155 309,187 Q 307,203 291,205 C 239,209 87,209 35,205 Q 19,203 17,187 C 13,155 13,67 17,30 Q 19,14 35,13 Z"
+                                          Stroke="#C4B9A2" StrokeThickness="1.5">
+                                        <Path.Fill>
+                                            <LinearGradientBrush StartPoint=".1,0" EndPoint=".8,1">
+                                                <GradientStop Offset="0" Color="#756F60"/><GradientStop Offset=".35" Color="#A49A83"/>
+                                                <GradientStop Offset=".85" Color="#D9CEB4"/><GradientStop Offset="1" Color="#FAEFD4"/>
+                                            </LinearGradientBrush>
+                                        </Path.Fill>
+                                    </Path>
+                                    <Path Data="M 43,21 C 100,16 226,16 283,21 Q 298,22 300,34 C 305,73 305,146 300,181 Q 298,195 283,197 C 230,201 96,201 43,197 Q 28,195 26,181 C 21,146 21,73 26,34 Q 28,22 43,21 Z"
+                                          Stroke="#494B3E" StrokeThickness="2">
+                                        <Path.Fill>
+                                            <LinearGradientBrush StartPoint=".05,0" EndPoint=".72,1">
+                                                <GradientStop Offset="0" Color="#516053"/><GradientStop Offset=".3" Color="#2B3B32"/>
+                                                <GradientStop Offset=".75" Color="#1C2922"/><GradientStop Offset="1" Color="#2E3B30"/>
+                                            </LinearGradientBrush>
+                                        </Path.Fill>
+                                    </Path>
+                                    <Path Stroke="#819483" Opacity=".55" StrokeThickness="1.4"
+                                          Data="M 35,49 Q 35,30 48,27 C 80,23 105,23 135,22 M 187,195 Q 246,195 271,193"/>
 
-                                    <!-- The physical screen, including the measured black margins, fits in the central aperture. -->
-                                    <Rectangle Canvas.Left="114" Canvas.Top="44" Width="192" Height="100" RadiusX="3" RadiusY="3"
-                                               Fill="#46463C" Stroke="#181B17"/>
-                                    <Grid Canvas.Left="117" Canvas.Top="47" Width="186" Height="94">
+                                    <!-- Only the outer glass is curved. The monitor and client area use the same uniform pixel scale. -->
+                                    <Grid Canvas.Left="36" Canvas.Top="31" Width="254" Height="156">
                                         <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#030706">
-                                                <Border x:Name="GameArea" Background="#1B3532" BorderBrush="#D3DCC1" BorderThickness="1">
+                                            <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#0C1410">
+                                                <Border Width="{Binding Width, ElementName=PanelCanvas}" Height="{Binding Height, ElementName=PanelCanvas}"
+                                                        BorderBrush="#4B6051" BorderThickness="1"/>
+                                                <Border x:Name="GameArea" BorderBrush="#96BE97" BorderThickness="1">
+                                                    <Border.Background>
+                                                        <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
+                                                            <GradientStop Offset="0" Color="#22392D"/><GradientStop Offset="1" Color="#192C22"/>
+                                                        </LinearGradientBrush>
+                                                    </Border.Background>
                                                     <Grid>
-                                                        <Viewbox Stretch="Uniform" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                                                            <Canvas Width="256" Height="122">
-                                                                <Path Stroke="#3B544B" StrokeThickness=".65"
-                                                                      Data="M 0,31 H 256 M 0,61 H 256 M 0,91 H 256 M 32,0 V 122 M 64,0 V 122 M 96,0 V 122 M 128,0 V 122 M 160,0 V 122 M 192,0 V 122 M 224,0 V 122"/>
-                                                                <Path Stroke="#91A38A" StrokeThickness=".8" Data="M 11,9 H 23 M 14,6 V 16 M 234,108 H 248 M 244,104 V 117 M 212,16 H 218 M 215,13 V 19 M 45,96 H 51 M 48,93 V 99"/>
-                                                                <Path Stroke="#789484" StrokeThickness="1.25" Data="M 25,106 C 58,77 151,30 217,17 C 241,12 246,20 215,43"/>
-                                                                <Ellipse Width="89" Height="89" Canvas.Left="88" Canvas.Top="16" Fill="#F5A166"/>
-                                                                <Path Fill="#D17F51" Data="M 89,53 C 104,58 144,64 175,44 C 169,87 128,117 98,85 Z"/>
-                                                                <Path Stroke="#1B3532" StrokeThickness="2.8" Data="M 93,83 Q 129,94 165,80 M 97,89 Q 125,100 158,89 M 107,98 Q 127,104 148,97"/>
-                                                                <Path Stroke="#EEE8C6" StrokeThickness="2.2" Data="M 215,43 C 179,75 89,111 45,113 C 26,114 17,113 25,106"/>
-                                                                <Path Stroke="#A8B9A0" StrokeThickness=".65" Data="M 220,44 C 170,89 71,122 29,117"/>
-                                                                <Path Fill="#F8ECC5" Data="M 182,19 L 184,25 191,27 184,29 182,36 180,29 173,27 180,25 Z"/>
+                                                        <Viewbox Stretch="Uniform" AutomationProperties.AccessibilityView="Raw">
+                                                            <Canvas Width="204" Height="112">
+                                                                <Path Stroke="#3D5846" StrokeThickness=".65" Data="M 12,11 H 192 M 12,26 H 192 M 12,41 H 192 M 12,56 H 192 M 12,71 H 192 M 12,86 H 192 M 12,101 H 192 M 12,11 V 101 M 27,11 V 101 M 42,11 V 101 M 57,11 V 101 M 72,11 V 101 M 87,11 V 101 M 102,11 V 101 M 117,11 V 101 M 132,11 V 101 M 147,11 V 101 M 162,11 V 101 M 177,11 V 101 M 192,11 V 101"/>
+                                                                <Ellipse Canvas.Left="62.5" Canvas.Top="16.5" Width="79" Height="79" Stroke="#A2C59B" StrokeThickness="1.6"/>
+                                                                <Path Stroke="#93B58C" Data="M 9,20 V 8 H 21 M 183,8 H 195 V 20 M 9,92 V 104 H 21 M 183,104 H 195 V 92 M 40,56 H 61 M 143,56 H 164 M 102,7 V 30 M 94,26 H 110 M 102,82 V 105 M 94,86 H 110"/>
+                                                                <Path Stroke="#85A785" StrokeThickness="1.2" Data="M 78,37 H 126 M 73,40 H 131 M 70,43 H 134 M 75,74 H 129 M 81,77 H 123"/>
+                                                                <Path Fill="#BED4A8" Data="M 68,48 H 78 V 62 H 68 Z M 82,48 H 89 V 62 H 82 Z M 93,48 H 98 V 62 H 93 Z M 101,48 H 105 V 62 H 101 Z M 108,48 H 111 V 62 H 108 Z M 114,48 H 116 V 62 H 114 Z M 119,48 H 121 V 62 H 119 Z M 124,48 H 125.5 V 62 H 124 Z M 128,48 H 129.5 V 62 H 128 Z M 132,48 H 133 V 62 H 132 Z M 135,48 H 136 V 62 H 135 Z"/>
+                                                                <Path Fill="#ACC8A1" Data="M 75,65 H 89 V 70 H 75 Z"/><Path Fill="#87AA87" Data="M 89,65 H 103 V 70 H 89 Z"/>
+                                                                <Path Fill="#637F66" Data="M 103,65 H 117 V 70 H 103 Z"/><Path Fill="#44614F" Data="M 117,65 H 131 V 70 H 117 Z"/>
                                                             </Canvas>
                                                         </Viewbox>
-                                                        <Border x:Name="ScanLine" Height="1.5" VerticalAlignment="Top" Background="#FAE6A9" Opacity="0" IsHitTestVisible="False">
+                                                        <Border x:Name="ScanLine" Height="1.5" VerticalAlignment="Top" Background="#CAEDB2" Opacity="0">
                                                             <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
                                                         </Border>
                                                     </Grid>
@@ -186,21 +190,18 @@
                                         </Viewbox>
                                     </Grid>
 
-                                    <!-- Capstan holes, guide rollers and the exposed run of tape at the playback head. -->
-                                    <Path Fill="#484A43" Stroke="#1C201C" StrokeThickness="1.5"
-                                          Data="M 57,221 L 73,178 Q 75,173 81,173 H 339 Q 345,173 347,178 L 363,221 Z"/>
-                                    <Path Stroke="#74746A" Data="M 62,217 L 77,180 Q 78,177 83,177 H 337 Q 342,177 343,181 L 357,217"/>
-                                    <Path Stroke="#C49566" StrokeThickness="2.5" Data="M 81,180 L 91,201 Q 93,205 98,205 H 322 Q 327,205 329,201 L 339,180"/>
-                                    <Ellipse Canvas.Left="89" Canvas.Top="191" Width="14" Height="14" Fill="#1A1C18" Stroke="#A7A28B"/>
-                                    <Ellipse Canvas.Left="317" Canvas.Top="191" Width="14" Height="14" Fill="#1A1C18" Stroke="#A7A28B"/>
-                                    <Ellipse Canvas.Left="132" Canvas.Top="193" Width="10" Height="10" Fill="#181B17" Stroke="#999681"/>
-                                    <Ellipse Canvas.Left="278" Canvas.Top="193" Width="10" Height="10" Fill="#181B17" Stroke="#999681"/>
-                                    <Rectangle Canvas.Left="193" Canvas.Top="197" Width="34" Height="7" RadiusX="2" RadiusY="2" Fill="#ACA087"/>
-                                    <Path Stroke="#62645A" StrokeThickness="1.5" Data="M 14,180 H 61 M 14,185 H 59 M 14,190 H 57 M 359,180 H 406 M 361,185 H 406 M 363,190 H 406"/>
-                                    <Path Fill="#716F60" Stroke="#22251F" Data="M 5,10 A 4,4 0 1 0 13,10 A 4,4 0 1 0 5,10 Z M 407,10 A 4,4 0 1 0 415,10 A 4,4 0 1 0 407,10 Z M 6,214 A 4,4 0 1 0 14,214 A 4,4 0 1 0 6,214 Z M 406,214 A 4,4 0 1 0 414,214 A 4,4 0 1 0 406,214 Z"/>
-                                    <Path Stroke="#272922" StrokeThickness="1.2" Data="M 7,12 L 11,8 M 409,8 L 413,12 M 8,216 L 12,212 M 408,216 L 412,212"/>
+                                    <Path Stroke="#9C907C" StrokeThickness="1" Data="M 7,212 H 319"/>
+                                    <Path Stroke="#EDE3CD" StrokeThickness="1" Data="M 7,213 H 319"/>
+                                    <Path Stroke="#897F6B" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Data="M 23,222 H 66 M 23,226 H 66 M 23,230 H 66 M 71,222 H 91 M 71,226 H 91 M 71,230 H 91"/>
+                                    <Rectangle Canvas.Left="247" Canvas.Top="222" Width="15" Height="5" RadiusX="2" RadiusY="2" Fill="#58604E"/>
+                                    <Rectangle Canvas.Left="249" Canvas.Top="223" Width="11" Height="2" RadiusX="1" RadiusY="1" Fill="#ADCB90"/>
+                                    <Rectangle Canvas.Left="273" Canvas.Top="218" Width="27" Height="15" RadiusX="4" RadiusY="4" Fill="#8E836F"/>
+                                    <Rectangle Canvas.Left="275" Canvas.Top="219" Width="23" Height="11" RadiusX="3" RadiusY="3" Fill="#E3D6BA" Stroke="#F2E7CD"/>
                                 </Canvas>
                             </Viewbox>
+                            <TextBlock x:Name="RequestSize" FontFamily="Bahnschrift SemiCondensed" FontWeight="SemiBold"
+                                       FontSize="23" Foreground="{StaticResource Ink}"/>
                             <TextBlock x:Name="Dimensions" FontSize="12" TextWrapping="Wrap" Foreground="#33463B"/>
                             <TextBlock x:Name="BlackMargins" FontSize="12" TextWrapping="Wrap" Foreground="#4A594D"/>
                         </StackPanel>

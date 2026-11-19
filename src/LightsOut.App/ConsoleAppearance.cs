@@ -108,9 +108,6 @@ public sealed partial class MainWindow
         scan = new Storyboard();
         AddTween(scan, ScanLine.RenderTransform, "Y", 0, Math.Max(0, GameArea.Height - 4), 520);
         AddTween(scan, ScanLine, "Opacity", .95, 0, 520);
-        // The fuller supply spool turns more slowly. Both end on a whole tooth.
-        AddTween(scan, SupplyReel.RenderTransform, "Angle", 0, 180, 570);
-        AddTween(scan, TakeUpReel.RenderTransform, "Angle", 0, 240, 570);
         scan.Begin();
     }
 

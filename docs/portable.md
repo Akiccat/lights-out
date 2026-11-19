@@ -1,4 +1,4 @@
-# Lights Out 0.2.1 · Windows 11 x64
+# Lights Out 0.2.2 · Windows 11 x64
 
 将 ZIP 完整解压到有写入权限的目录，双击根目录的 **LightsOut.exe**。Windows 会按本机 UAC 策略请求管理员权限，允许后打开设置。程序使用同目录下的 `app`、`LightsOut.portable` 和 `local`，移动时请带上整个目录。
 
