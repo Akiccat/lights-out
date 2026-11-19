@@ -66,4 +66,4 @@ if __name__ == "__main__":
         directory.extend(pack("<BBBBHHII", size % 256, size % 256, 0, 0, 1, 32, len(data), offset))
         offset += len(data)
     (ROOT / "assets/LightsOut.ico").write_bytes(directory + b"".join(images))
-    (ROOT / "src/LightsOut.App/Assets/Eclipse.png").write_bytes(images[-1])
+    (ROOT / "assets/Eclipse.png").write_bytes(images[-1])
