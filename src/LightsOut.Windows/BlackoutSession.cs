@@ -25,6 +25,9 @@ public sealed partial class BlackoutSession : IDisposable
     private volatile bool disposeRequested;
     private bool locked, suspended, activated, stopping, retryPending;
     private int refreshQueued;
+    private nint taskbarShowHook;
+    private uint shellPid;
+    private bool managingTaskbar, taskbarChanged;
     private volatile string state = "正在应用窗口布局";
     internal const uint ActivateSession = 0x8004;
     public string State => state;
@@ -81,6 +84,7 @@ public sealed partial class BlackoutSession : IDisposable
             Hook(0x8001, 0x8003, pid); // destroy, show, hide
             Hook(0x800b, 0x800b, pid); // location change
             InstallTray();
+            BindTaskbarEvents();
             ready.TrySetResult();
             if (disposeRequested) return;
             int result;
@@ -102,6 +106,7 @@ public sealed partial class BlackoutSession : IDisposable
             try { Hide(); } catch (Exception ex) { stop(ex.Message); }
             RemoveTray();
             foreach (var hook in hooks) OverlayNative.UnhookWinEvent(hook);
+            if (taskbarShowHook != 0) OverlayNative.UnhookWinEvent(taskbarShowHook);
             surface.Dispose();
             if (receiver != 0)
             {
@@ -125,9 +130,28 @@ public sealed partial class BlackoutSession : IDisposable
     private void HandleEvent(nint hook, uint evt, nint window, int obj, int child, uint tid, uint time)
     {
         if (stopping || !activated) return;
-        if (evt != 3 && (window != (nint)record.Original.Identity.Handle || (evt >= 0x8000 && (obj != 0 || child != 0)))) return;
+        if (hook == taskbarShowHook)
+        {
+            if (evt != 0x8002 || obj != 0 || child != 0 || !TaskbarVisibility.IsTaskbar(window)) return;
+            TaskbarVisibility.ConfirmShown(window, record.WindowTag + ".Taskbar");
+            taskbarChanged = true;
+        }
+        else if (evt != 3 && (window != (nint)record.Original.Identity.Handle || (evt >= 0x8000 && (obj != 0 || child != 0)))) return;
         if (Interlocked.Exchange(ref refreshQueued, 1) == 0)
             OverlayNative.PostMessageW(receiver, Refresh, 0, 0);
+    }
+
+    private void BindTaskbarEvents()
+    {
+        if (taskbarShowHook != 0) OverlayNative.UnhookWinEvent(taskbarShowHook);
+        taskbarShowHook = 0;
+        shellPid = TaskbarVisibility.ShellProcessId();
+        if (shellPid != 0)
+        {
+            taskbarShowHook = OverlayNative.SetWinEventHook(0x8002, 0x8002, 0, events, shellPid, 0, 2); // EVENT_OBJECT_SHOW
+            DesktopCatalog.Check(taskbarShowHook != 0, "订阅任务栏显示事件");
+        }
+        taskbarChanged = true;
     }
 
     private nint HandleMessage(nint w, uint msg, nuint wp, nint lp)
@@ -200,11 +224,29 @@ public sealed partial class BlackoutSession : IDisposable
         if (!DesktopCatalog.Displays().Any(d => d.DeviceId == record.Display.DeviceId && d.Bounds == record.Display.Bounds))
         { End("目标显示器已变化"); return; }
         surface.Show(record.Display.Bounds, record.Layout.ClientArea);
+        if (!managingTaskbar || taskbarChanged)
+        {
+            managingTaskbar = true;
+            taskbarChanged = false;
+            TaskbarVisibility.HideOnGameMonitor(record, shellPid);
+        }
         ApplyInput();
         state = "关灯中";
     }
 
-    private void Hide() { surface.Hide(); ReleaseInput(); }
+    private void Hide()
+    {
+        surface.Hide();
+        try
+        {
+            if (managingTaskbar)
+            {
+                TaskbarVisibility.RestoreOwned(record);
+                managingTaskbar = false;
+            }
+        }
+        finally { ReleaseInput(); }
+    }
     private void End(string message)
     {
         if (stopping) return;

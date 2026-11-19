@@ -83,11 +83,13 @@ internal static class WorkerRunner
 
     private static async Task<OperationResult> RecoverWindowAndInputAsync(SessionRecord session)
     {
-        string? inputError = null;
+        var errors = new List<string>();
+        try { await TaskbarVisibility.RecoverAsync(session); }
+        catch (Exception ex) { errors.Add(ex.Message); }
         try { CursorLease.ReleaseIfOwned(SessionStore.ResultPath(session.Id, "cursor"), session.Layout.ClientArea); }
-        catch (Exception ex) { inputError = ex.Message; }
+        catch (Exception ex) { errors.Add(ex.Message); }
         var marker = SessionStore.MarkerPath(session.Id);
         var result = await WindowController.RestoreAsync(session, File.Exists(marker), () => File.Delete(marker));
-        return inputError == null ? result : new(false, result.Message + " · " + inputError);
+        return errors.Count == 0 ? result : result with { Success = false, Message = result.Message + " · " + string.Join(" · ", errors) };
     }
 }

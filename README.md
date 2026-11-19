@@ -2,7 +2,7 @@
 
 Windows 游戏显示区域管理工具。在真实显示器中调整游戏原窗口的大小和位置，用纯黑填充外围，形成小屏或超宽屏观感。
 
-v0.1.3 提供中文 WinUI 3 设置界面和 Windows 11 x64 便携包。打开 `dist/LightsOut-0.1.3-win-x64/LightsOut.exe`，选择正在运行的窗口模式游戏、显示器和尺寸，点击「应用关灯」或「应用并精简」。紧急恢复快捷键为 **Ctrl + Alt + Shift + F10**。[便携版使用说明](docs/portable.md)
+v0.1.4 提供中文 WinUI 3 设置界面和 Windows 11 x64 便携包。打开 `dist/LightsOut-0.1.4-win-x64/LightsOut.exe`，选择正在运行的窗口模式游戏、显示器和尺寸，点击「应用关灯」或「应用并精简」。紧急恢复快捷键为 **Ctrl + Alt + Shift + F10**。[便携版使用说明](docs/portable.md)
 
 从源码重新打包可在仓库根目录用 PowerShell 7 运行 `.\scripts\package.ps1`，输出在 `dist/`。如需使用 Clash，可加 `-Proxy http://127.0.0.1:端口`，端口替换为本机实际值。再次打包会创建新目录，保留已有便携目录的设置。
 

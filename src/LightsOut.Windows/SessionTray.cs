@@ -39,7 +39,11 @@ public sealed partial class BlackoutSession
     {
         if (explorerRestart != 0 && msg == explorerRestart)
         {
-            AddIcon(); handled = true; return;
+            BindTaskbarEvents();
+            AddIcon();
+            Reconcile();
+            handled = true;
+            return;
         }
         if (msg != TrayEvent) return;
         handled = true;
@@ -65,6 +69,7 @@ public sealed partial class BlackoutSession
             TrayNative.AppendMenuW(menu, 0, 3, "恢复并退出");
             TrayNative.GetCursorPos(out var point);
             TrayNative.SetForegroundWindow(receiver);
+            Reconcile(); // The global foreground hook skips this process's own tray window.
             var action = TrayNative.TrackPopupMenu(menu, 0x102, point.X, point.Y, 0, receiver, 0);
             OverlayNative.PostMessageW(receiver, 0, 0, 0);
             if (action == 1 && !shrink) OpenSettings();
