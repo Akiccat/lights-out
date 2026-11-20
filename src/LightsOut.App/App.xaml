@@ -22,6 +22,11 @@
                     <SolidColorBrush x:Key="TextFillColorSecondaryBrush" Color="#595445"/>
                     <SolidColorBrush x:Key="LayerFillColorDefaultBrush" Color="#FCF6E7"/>
                     <SolidColorBrush x:Key="SolidBackgroundFillColorBaseBrush" Color="#F3ECD9"/>
+                    <SolidColorBrush x:Key="SelectorBarItemForegroundSelected" Color="#873C2D"/>
+                    <SolidColorBrush x:Key="ListViewItemSelectionIndicatorBrush" Color="#9C402C"/>
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#F2E4CA"/>
+                    <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#EBDBB9"/>
+                    <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#F6EFDE"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <CornerRadius x:Key="ControlCornerRadius">11</CornerRadius>

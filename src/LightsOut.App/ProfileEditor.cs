@@ -10,52 +10,87 @@ public sealed partial class MainWindow
     private const string FreeRatio = "自由比例";
     private const string OtherRatio = "其他比例…";
     private static readonly string[] Ratios = ["1:1", "4:3", "5:4", "3:2", "16:10", "16:9", "21:9", "24:10", "32:9", "9:16"];
-    private SizeProfile SelectedProfile => (SizeProfile)((ComboBoxItem)Presets.SelectedItem).Tag;
+    private SizeProfile SelectedProfile { get; set; } = null!;
+    private readonly Dictionary<Preset, string> lastInCategory = [];
     private Preset Mode => Enum.Parse<Preset>((string)((ComboBoxItem)SizeMode.SelectedItem).Tag);
 
     private void SelectProfile(string id)
     {
+        SelectedProfile = preferences.Profiles.First(p => p.Id == id);
+        lastInCategory[SelectedProfile.Category] = id;
+        RefreshPresetList();
+        LoadProfile();
+    }
+
+    private IEnumerable<SizeProfile> ProfilesIn(Preset category)
+    {
+        var group = preferences.Profiles.Where(p => p.Category == category);
+        return category switch
+        {
+            Preset.Diagonal => group.OrderBy(p => p.Inches),
+            Preset.Custom => group.OrderBy(p => p.Width).ThenBy(p => p.Height),
+            _ => group.OrderBy(p =>
+            {
+                var ratio = AspectRatio.Parse(p.Ratio!);
+                return (double)ratio.Width / ratio.Height;
+            }).ThenBy(p => p.Mode)
+        };
+    }
+
+    private void RefreshPresetList()
+    {
+        var category = SelectedProfile.Category;
+        double.TryParse(Diagonal.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var inches);
+        var monitor = Monitor;
+        var rows = ProfilesIn(category).Select(p => new PresetListRow(p, monitor, inches)).ToArray();
+        var selected = rows.First(r => r.Profile.Id == SelectedProfile.Id);
         editing = true;
         try
         {
-            var items = preferences.Profiles.Select(p => new ComboBoxItem { Tag = p, Content = p.Label }).ToArray();
-            Presets.ItemsSource = items;
-            Presets.SelectedItem = items.First(i => ((SizeProfile)i.Tag).Id == id);
+            foreach (var tab in PresetGroups.Items)
+            {
+                var family = Enum.Parse<Preset>((string)tab.Tag);
+                tab.IsEnabled = preferences.Profiles.Exists(p => p.Category == family);
+                if (family == category) PresetGroups.SelectedItem = tab;
+            }
+            SpecHeader.Text = category switch
+            {
+                Preset.Diagonal => "对角线 / 宽高比",
+                Preset.Fit => "宽高比 / 铺满方式",
+                _ => "分辨率 (px)"
+            };
+            ResultHeader.Text = category == Preset.Custom ? "估算对角线" : "分辨率 (px)";
+            FitHint.Visibility = category == Preset.Fit ? Visibility.Visible : Visibility.Collapsed;
+            Presets.ItemsSource = rows;
+            Presets.SelectedItem = selected;
         }
         finally { editing = false; }
-        LoadProfile();
+        if (Presets.IsLoaded) Presets.ScrollIntoView(selected);
+    }
+
+    private void PresetGroupChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
+    {
+        if (!initialized || editing || sender.SelectedItem is not { } item) return;
+        var category = Enum.Parse<Preset>((string)item.Tag);
+        if (category == SelectedProfile.Category) return;
+        var profiles = ProfilesIn(category).ToArray();
+        if (profiles.Length == 0) return;
+        var id = lastInCategory.GetValueOrDefault(category);
+        SelectProfile((profiles.FirstOrDefault(p => p.Id == id) ?? profiles[0]).Id);
     }
 
     private void PresetChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (initialized && !editing && Presets.SelectedItem != null) LoadProfile();
-    }
-
-    private void ShowPresetSizes(bool expanded)
-    {
-        var monitor = Monitor;
-        var calibrated = double.TryParse(Diagonal.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var inches)
-            && double.IsFinite(inches) && inches > 0;
-        foreach (var item in Presets.Items.OfType<ComboBoxItem>())
+        if (!initialized || editing) return;
+        if (Presets.SelectedItem is not PresetListRow row)
         {
-            var profile = (SizeProfile)item.Tag;
-            var label = profile.Label;
-            if (expanded && monitor != null && calibrated)
-            {
-                try
-                {
-                    var plan = LayoutCalculator.Calculate(monitor.Bounds, profile.Layout(inches));
-                    var size = plan.ClientArea;
-                    var pixels = profile.Mode == Preset.Custom ? "" : $"{size.Width} × {size.Height} px · ";
-                    label += $"\n{pixels}约 {plan.EstimatedDiagonalInches:F1} 英寸";
-                }
-                catch (Exception ex) when (ex is ArgumentException or OverflowException)
-                {
-                    label += "\n当前屏幕或参数下不可用";
-                }
-            }
-            item.Content = label;
+            Presets.SelectedItem = Presets.Items.OfType<PresetListRow>().FirstOrDefault(r => r.Profile.Id == SelectedProfile.Id);
+            return;
         }
+        if (row.Profile == SelectedProfile) return;
+        SelectedProfile = row.Profile;
+        lastInCategory[SelectedProfile.Category] = SelectedProfile.Id;
+        LoadProfile();
     }
 
     private void LoadProfile()
@@ -159,7 +194,12 @@ public sealed partial class MainWindow
         finally { editing = false; }
     }
 
-    private void SizeEdited(object sender, TextChangedEventArgs e) => Preview();
+    private void SizeEdited(object sender, TextChangedEventArgs e)
+    {
+        if (!initialized || editing) return;
+        if (ReferenceEquals(sender, Diagonal)) RefreshPresetList();
+        Preview();
+    }
 
     private LayoutRequest ReadLayout(double panelInches)
     {
@@ -242,7 +282,8 @@ public sealed partial class MainWindow
             if (await dialog.ShowAsync() == ContentDialogResult.Primary)
             {
                 var remaining = preferences.Profiles.Where(p => p.Id != profile.Id).ToList();
-                SaveList(preferences with { Profiles = remaining, SelectedId = remaining[0].Id });
+                var next = remaining.FirstOrDefault(p => p.Category == profile.Category) ?? remaining[0];
+                SaveList(preferences with { Profiles = remaining, SelectedId = next.Id });
                 notice = "已删除预设";
             }
         }

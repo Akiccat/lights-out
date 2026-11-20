@@ -39,7 +39,7 @@ public sealed partial class MainWindow : Window
             work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
         Closed += (_, _) => closed = true;
-        Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 660);
+        Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 760);
         var loadIssue = LoadSettings();
         for (var i = 0; i < positions.Length; i++)
         {
@@ -52,8 +52,6 @@ public sealed partial class MainWindow : Window
             positions[i] = button;
         }
         SelectProfile(preferences.SelectedId);
-        Presets.DropDownOpened += (_, _) => ShowPresetSizes(true);
-        Presets.DropDownClosed += (_, _) => ShowPresetSizes(false);
         initialized = true;
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
         if (loadIssue != null) Status.Text = loadIssue;
@@ -113,6 +111,7 @@ public sealed partial class MainWindow : Window
             SetPanelDiagonal();
         }
         finally { editing = false; }
+        RefreshPresetList();
         Preview();
     }
 
@@ -167,7 +166,7 @@ public sealed partial class MainWindow : Window
     {
         var idle = active == null && !pending.HasValue;
         var editable = idle && !busy;
-        Games.IsEnabled = Displays.IsEnabled = RefreshButton.IsEnabled = Presets.IsEnabled = editable;
+        Games.IsEnabled = Displays.IsEnabled = RefreshButton.IsEnabled = PresetGroups.IsEnabled = Presets.IsEnabled = editable;
         WidthInput.IsEnabled = HeightInput.IsEnabled = Diagonal.IsEnabled = Clip.IsEnabled = editable;
         SizeMode.IsEnabled = TargetInches.IsEnabled = RatioChoice.IsEnabled = RatioText.IsEnabled = editable;
         SaveProfile.IsEnabled = CopyProfile.IsEnabled = editable && request != null;
@@ -274,6 +273,10 @@ public sealed partial class MainWindow : Window
     private void DisplayChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!initialized || editing) return;
-        SetPanelDiagonal(); Preview();
+        editing = true;
+        try { SetPanelDiagonal(); }
+        finally { editing = false; }
+        RefreshPresetList();
+        Preview();
     }
 }

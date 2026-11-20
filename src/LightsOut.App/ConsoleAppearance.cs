@@ -73,7 +73,6 @@ public sealed partial class MainWindow
         Reveal(arrival, TargetPlate, 0);
         Reveal(arrival, PreviewPlate, 35);
         Reveal(arrival, SettingsPlate, 65);
-        Reveal(arrival, PositionPlate, 95);
         arrival.Begin();
         if (lastScanArea.HasValue) SweepPreview();
     }

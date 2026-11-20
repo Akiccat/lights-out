@@ -8,21 +8,17 @@ internal sealed record SizeProfile(string Id, Preset Mode, string Name = "", dou
     int Width = 2560, int Height = 1440, string? Ratio = null, Alignment Alignment = Alignment.Center, bool Clip = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntroducedIn = 0)
 {
-    [JsonIgnore]
-    public string Label
+    internal Preset Category => Mode == Preset.ExactFit ? Preset.Fit : Mode;
+
+    internal string Specification => Mode switch
     {
-        get
-        {
-            var size = Mode switch
-            {
-                Preset.Diagonal => $"{Inches:G} 英寸 / {Ratio}",
-                Preset.Fit => $"最大近 {Ratio}",
-                Preset.ExactFit => $"最大精确 {Ratio}",
-                _ => $"{Width} × {Height}"
-            };
-            return string.IsNullOrWhiteSpace(Name) ? size : $"{Name} · {size}";
-        }
-    }
+        Preset.Diagonal => $"{Inches:G} 英寸 · {Ratio}",
+        Preset.Fit => $"{Ratio} · 优先铺满",
+        Preset.ExactFit => $"{Ratio} · 严格比例",
+        _ => $"{Width} × {Height}"
+    };
+
+    internal string Label => string.IsNullOrWhiteSpace(Name) ? Specification : $"{Name} · {Specification}";
 
     internal void Validate()
     {

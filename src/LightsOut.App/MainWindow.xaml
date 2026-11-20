@@ -22,22 +22,22 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-        <Grid x:Name="TitleBand" Height="74" Background="#F3ECD9" Padding="23,0,0,0">
+        <Grid x:Name="TitleBand" Height="56" Background="#F3ECD9" Padding="23,0,0,0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="CaptionInset" Width="144"/></Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
-                <Image x:Name="TitleMark" Width="43" Height="43" AutomationProperties.AccessibilityView="Raw"/>
-                <StackPanel VerticalAlignment="Center" Spacing="1">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <Image x:Name="TitleMark" Width="32" Height="32" AutomationProperties.AccessibilityView="Raw"/>
+                <StackPanel VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="LIGHTS OUT" FontFamily="Bahnschrift SemiCondensed" FontWeight="Bold"
-                               FontSize="27" CharacterSpacing="70" Foreground="{StaticResource Ink}"/>
-                    <TextBlock Text="游戏显示区域" FontSize="11" CharacterSpacing="145" Foreground="{StaticResource Muted}"/>
+                               FontSize="21" CharacterSpacing="65" Foreground="{StaticResource Ink}"/>
+                    <StackPanel Width="44" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
+                        <Border Height="2" Background="{StaticResource Brick}"/>
+                        <Border Height="2" Background="{StaticResource Orange}"/>
+                        <Border Height="2" Background="{StaticResource Gold}"/>
+                    </StackPanel>
                 </StackPanel>
             </StackPanel>
-            <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="18,0,12,0"
-                        IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                <Border Height="5" Background="{StaticResource Brick}"/>
-                <Border Height="5" Background="{StaticResource Orange}"/>
-                <Border Height="5" Background="{StaticResource Gold}"/>
-            </StackPanel>
+            <TextBlock Grid.Column="1" Text="游戏窗口布局" VerticalAlignment="Center" Margin="16,0,8,0"
+                       FontSize="13" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
             <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
         </Grid>
 
@@ -50,39 +50,80 @@
                         <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
                         <StackPanel Padding="20,15,20,17" Spacing="10">
                             <Grid>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Spacing="9">
-                                    <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Brick}"/>
-                                    <TextBlock Text="游戏与显示器" Style="{StaticResource SectionHeading}"/>
-                                </StackPanel>
+                                <TextBlock Text="应用目标" VerticalAlignment="Center" Style="{StaticResource SectionHeading}"/>
                                 <Button x:Name="RefreshButton" HorizontalAlignment="Right" Padding="12,4" Click="Refresh_Click" CornerRadius="16">
                                     <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE72C;" FontSize="12"/><TextBlock Text="刷新" FontSize="12"/></StackPanel>
                                 </Button>
                             </Grid>
-                            <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择已打开的游戏" HorizontalAlignment="Stretch" SelectionChanged="Edited"/>
+                            <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择窗口模式的游戏" HorizontalAlignment="Stretch"
+                                      ToolTipService.ToolTip="应用前请先在游戏中切换到窗口模式" SelectionChanged="Edited"/>
                             <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
-                            <TextBox x:Name="Diagonal" Header="面板对角线 (英寸)" TextChanged="SizeEdited"/>
-                            <TextBlock Text="应用关灯前，请先将游戏切到窗口模式。" Style="{StaticResource Legend}"/>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <TextBlock Text="显示器对角线" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                                <TextBox x:Name="Diagonal" Grid.Column="1" MinWidth="0" AutomationProperties.Name="显示器实际对角线，英寸" TextChanged="SizeEdited"/>
+                                <TextBlock Grid.Column="2" Text="英寸" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                            </Grid>
                         </StackPanel>
                     </Grid>
                     <Grid x:Name="SettingsPlate">
                         <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
                         <StackPanel Padding="20,16,20,18" Spacing="11">
-                            <StackPanel Orientation="Horizontal" Spacing="9">
-                                <Border Width="5" Height="17" CornerRadius="2.5" Background="{StaticResource Brick}"/>
-                                <TextBlock Text="画面尺寸" Style="{StaticResource SectionHeading}"/>
-                            </StackPanel>
-                            <ComboBox x:Name="Presets" Header="尺寸预设" HorizontalAlignment="Stretch" SelectionChanged="PresetChanged"/>
+                            <TextBlock Text="画面尺寸" Style="{StaticResource SectionHeading}"/>
+                            <SelectorBar x:Name="PresetGroups" SelectionChanged="PresetGroupChanged"
+                                         AutomationProperties.Name="尺寸预设分类" Margin="-4,-2,0,0">
+                                <SelectorBarItem Text="按英寸模拟" Tag="Diagonal"/>
+                                <SelectorBarItem Text="按比例铺满" Tag="Fit"/>
+                                <SelectorBarItem Text="固定分辨率" Tag="Custom"/>
+                            </SelectorBar>
+                            <Border Background="#FFFBEF" BorderBrush="{StaticResource Edge}" BorderThickness="1" CornerRadius="10">
+                                <StackPanel Padding="4,8,4,4" Spacing="5">
+                                    <Grid Margin="12,0,12,0" ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="SpecHeader" Style="{StaticResource Legend}"/>
+                                        <TextBlock x:Name="ResultHeader" Grid.Column="1" Style="{StaticResource Legend}"/>
+                                    </Grid>
+                                    <Border Height="1" Margin="8,0" Background="#E7DFC9"/>
+                                    <ListView x:Name="Presets" SelectionMode="Single" MaxHeight="250"
+                                              HorizontalContentAlignment="Stretch" SelectionChanged="PresetChanged"
+                                              AutomationProperties.Name="当前分类的尺寸预设">
+                                        <ListView.ItemContainerStyle>
+                                            <Style TargetType="ListViewItem">
+                                                <Setter Property="MinHeight" Value="32"/>
+                                                <Setter Property="Padding" Value="12,3"/>
+                                                <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                            </Style>
+                                        </ListView.ItemContainerStyle>
+                                        <ListView.ItemTemplate>
+                                            <DataTemplate x:DataType="local:PresetListRow">
+                                                <Grid ColumnSpacing="8" ToolTipService.ToolTip="{x:Bind Description}" AutomationProperties.Name="{x:Bind Description}">
+                                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{x:Bind Title}" FontSize="14" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{x:Bind Detail}" Visibility="{x:Bind DetailVisibility}"
+                                                                   FontSize="12" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
+                                                    </StackPanel>
+                                                    <TextBlock Grid.Column="1" Text="{x:Bind Result}" VerticalAlignment="Center"
+                                                               FontSize="13" Foreground="{StaticResource Muted}"/>
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListView.ItemTemplate>
+                                    </ListView>
+                                </StackPanel>
+                            </Border>
+                            <TextBlock x:Name="FitHint" Visibility="Collapsed" Style="{StaticResource Legend}"
+                                       Text="优先铺满会用满屏幕的一边。严格比例保持指定宽高比，边缘可能多留黑边。"/>
                             <ToggleButton x:Name="EditToggle" HorizontalAlignment="Left" Padding="13,5" CornerRadius="15" Click="ToggleEditor_Click">
                                 <StackPanel Orientation="Horizontal" Spacing="9">
                                     <FontIcon x:Name="EditChevron" Glyph="&#xE70D;" FontSize="11"/>
-                                    <TextBlock Text="编辑尺寸与比例" FontSize="13"/>
+                                    <TextBlock Text="编辑当前预设" FontSize="13"/>
                                 </StackPanel>
                             </ToggleButton>
                             <StackPanel x:Name="EditorFields" Spacing="10" Visibility="Collapsed">
                                 <ComboBox x:Name="SizeMode" Header="计算方式" HorizontalAlignment="Stretch" SelectionChanged="ModeChanged">
                                     <ComboBoxItem Tag="Diagonal" Content="按目标英寸"/>
-                                    <ComboBoxItem Tag="Fit" Content="按比例铺满 · 像素取整"/>
-                                    <ComboBoxItem Tag="ExactFit" Content="按比例铺满 · 严格整数比"/>
+                                    <ComboBoxItem Tag="Fit" Content="按比例铺满 · 优先铺满"/>
+                                    <ComboBoxItem Tag="ExactFit" Content="按比例铺满 · 严格比例"/>
                                     <ComboBoxItem Tag="Custom" Content="固定像素"/>
                                 </ComboBox>
                                 <Grid ColumnSpacing="10">
@@ -96,11 +137,11 @@
                                     <TextBox x:Name="WidthInput" Header="宽度 (px)" TextChanging="PixelsChanging"/>
                                     <TextBox x:Name="HeightInput" Grid.Column="1" Header="高度 (px)" TextChanging="PixelsChanging"/>
                                 </Grid>
-                            </StackPanel>
-                            <StackPanel Orientation="Horizontal" Spacing="6">
-                                <Button x:Name="SaveProfile" Content="保存…" Click="SaveProfile_Click"/>
-                                <Button x:Name="CopyProfile" Content="另存为…" Click="SaveProfile_Click"/>
-                                <Button x:Name="DeleteProfile" Content="删除…" Click="DeleteProfile_Click"/>
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <Button x:Name="SaveProfile" Content="保存…" Click="SaveProfile_Click"/>
+                                    <Button x:Name="CopyProfile" Content="另存为…" Click="SaveProfile_Click"/>
+                                    <Button x:Name="DeleteProfile" Content="删除…" Click="DeleteProfile_Click"/>
+                                </StackPanel>
                             </StackPanel>
                         </StackPanel>
                     </Grid>
@@ -143,16 +184,8 @@
                                        FontSize="23" Foreground="{StaticResource Ink}"/>
                             <TextBlock x:Name="Dimensions" FontSize="12" TextWrapping="Wrap" Foreground="#33463B"/>
                             <TextBlock x:Name="BlackMargins" FontSize="12" TextWrapping="Wrap" Foreground="#4A594D"/>
-                        </StackPanel>
-                    </Grid>
-                    <Grid x:Name="PositionPlate">
-                        <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
-                        <StackPanel Padding="20,15,20,14" Spacing="8">
-                            <Grid>
-                                <TextBlock Text="画面位置" Style="{StaticResource SectionHeading}"/>
-                                <Path HorizontalAlignment="Right" VerticalAlignment="Center" Stroke="#8EAA97" StrokeThickness="1"
-                                      Data="M 0,4 H 62 M 2,0 V 7 M 12,2 V 6 M 22,2 V 6 M 32,0 V 7 M 42,2 V 6 M 52,2 V 6 M 62,0 V 7"/>
-                            </Grid>
+                            <Border Height="1" Margin="0,6,0,4" Background="{StaticResource Edge}"/>
+                            <TextBlock Text="画面对齐" FontWeight="SemiBold" Foreground="{StaticResource Ink}"/>
                             <Grid x:Name="AlignmentGrid" ColumnSpacing="5" RowSpacing="4">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
