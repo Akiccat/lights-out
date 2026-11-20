@@ -26,9 +26,10 @@ public sealed partial class MainWindow
 
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
-            ExtendsContentIntoTitleBar = true;
-            SetTitleBar(TitleBand);
             var bar = AppWindow.TitleBar;
+            // The header has no interactive content. Use the system drag region and
+            // avoid reading caption metrics during a minimize/restore notification.
+            bar.ExtendsContentIntoTitleBar = true;
             bar.PreferredHeightOption = TitleBarHeightOption.Tall;
             bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Microsoft.UI.Colors.Transparent;
             bar.ButtonForegroundColor = Color.FromArgb(255, 41, 41, 35);
@@ -36,10 +37,6 @@ public sealed partial class MainWindow
             bar.ButtonHoverBackgroundColor = Color.FromArgb(255, 225, 215, 190);
             bar.ButtonPressedBackgroundColor = Color.FromArgb(255, 209, 197, 169);
             bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = bar.ButtonForegroundColor;
-            AppWindow.Changed += (_, change) =>
-            {
-                if (change.DidSizeChange || change.DidPresenterChange) UpdateCaptionInset();
-            };
         }
         ConsoleRoot.Loaded += ConsoleLoaded;
         Closed += (_, _) => { arrival?.Stop(); scan?.Stop(); };
@@ -54,19 +51,9 @@ public sealed partial class MainWindow
         return image;
     }
 
-    private void UpdateCaptionInset()
-    {
-        if (!ExtendsContentIntoTitleBar || ConsoleRoot.XamlRoot is not { } root) return;
-        var bar = AppWindow.TitleBar;
-        CaptionInset.Width = new GridLength(bar.RightInset / root.RasterizationScale);
-        TitleBand.Padding = new Thickness(23 + bar.LeftInset / root.RasterizationScale, 0, 0, 0);
-    }
-
     private void ConsoleLoaded(object sender, RoutedEventArgs args)
     {
         ConsoleRoot.Loaded -= ConsoleLoaded;
-        UpdateCaptionInset();
-        ConsoleRoot.XamlRoot.Changed += (_, _) => UpdateCaptionInset();
         if (!systemUi.AnimationsEnabled) return;
 
         arrival = new Storyboard();

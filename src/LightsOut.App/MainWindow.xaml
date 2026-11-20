@@ -22,9 +22,8 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-        <Grid x:Name="TitleBand" Height="56" Background="#F3ECD9" Padding="23,0,0,0">
-            <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition x:Name="CaptionInset" Width="144"/></Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+        <Grid Height="56" Background="#F3ECD9" Padding="23,0,0,0" IsHitTestVisible="False">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="0,0,144,0">
                 <Image x:Name="TitleMark" Width="32" Height="32" AutomationProperties.AccessibilityView="Raw"/>
                 <StackPanel VerticalAlignment="Center" Spacing="2">
                     <TextBlock Text="LIGHTS OUT" FontFamily="Bahnschrift SemiCondensed" FontWeight="Bold"
@@ -36,7 +35,7 @@
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
-            <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
+            <Border Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
         </Grid>
 
         <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
