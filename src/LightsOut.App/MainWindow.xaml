@@ -36,8 +36,6 @@
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
-            <TextBlock Grid.Column="1" Text="游戏窗口布局" VerticalAlignment="Center" Margin="16,0,8,0"
-                       FontSize="13" Foreground="{StaticResource Muted}" TextTrimming="CharacterEllipsis"/>
             <Border Grid.ColumnSpan="3" Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
         </Grid>
 
