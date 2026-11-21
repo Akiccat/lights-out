@@ -165,7 +165,7 @@ public sealed partial class MonitorPanel
             await adb.ShellAsync(["am","start","-a","android.settings.SETTINGS"], Token);
             await Task.Delay(350, Token); await ShowMenuAsync();
         }));
-        try { await AddFactoryMenuAsync(); }
+        try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("维护");
         ToolsList.Children.Add(ActionButton("选择 APK 并安装", async () =>
@@ -186,21 +186,19 @@ public sealed partial class MonitorPanel
         }));
     }
 
-    private async Task AddFactoryMenuAsync()
+    private async Task AddDeviceMenuAsync(string package, string action, string label)
     {
-        const string package = "mediatek.factorymenu.ui";
-        const string action = "mediatek.tvsetting.factory.intent.action.FactorymenuActivity";
         string entry;
         try { entry = await adb.ShellAsync(["cmd", "package", "resolve-activity", "-a", action, "-p", package], Token); }
         catch (IOException) { return; }
         if (!entry.Contains("packageName=" + package, StringComparison.Ordinal) ||
             !entry.Contains("enabled=true exported=true", StringComparison.Ordinal)) return;
-        ToolsList.Children.Add(ActionButton("打开工厂菜单", async () =>
+        ToolsList.Children.Add(ActionButton("打开" + label, async () =>
         {
             var result = await adb.ShellAsync(["am", "start", "-W", "-a", action, "-p", package], Token);
             if (!result.Split('\n', StringSplitOptions.TrimEntries).Contains("Status: ok"))
-                throw new IOException("显示器未确认打开工厂菜单。");
-            Notice.Text = "工厂菜单已在显示器上打开。";
+                throw new IOException($"显示器未确认打开{label}。");
+            Notice.Text = $"{label}已在显示器上打开。";
         }));
     }
 }

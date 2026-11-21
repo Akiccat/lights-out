@@ -455,10 +455,13 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         else if (capabilities.TryGetValue("hdr", out var mapping))
         {
             var control = PictureSettings.HdrTone;
-            if (capabilities.GetValueOrDefault("hgig") != 1)
-                control = control with { Choices = control.Choices!.Where(c => c.Value != 0).ToArray() };
-            if (capabilities.GetValueOrDefault("hdrWritable") == 1 && control.Accepts(mapping)) Setting(control, mapping);
+            if (MonitorCompanion.CanChooseHdr(capabilities, mapping))
+                Setting(control with { Choices = control.Choices!.Where(c => MonitorCompanion.CanChooseHdr(capabilities, c.Value)).ToArray() }, mapping);
             else ControlRow(control.Label, Label(mapping switch { 6 => "ST 2084", 7 => "HLG", _ => ChoiceLabel(control, mapping) }));
+
+            if (capabilities.GetValueOrDefault("hdrPreference") == 1)
+                ToolsList.Children.Add(Label("这里保存电视的 HDR 档位。即时画面效果和 HGiG 可在电视画质设置中确认。"));
+            await AddDeviceMenuAsync("com.xiaomi.mitv.settings", "com.xiaomi.mitv.settings.DISPLAYSOUND_SETTINGS", "电视画质设置");
         }
         else ControlRow("HDR 色调映射", Label(capabilities.TryGetValue("hdrActive", out var active) && active == 0
             ? "当前画面模式未启用 HDR 映射" : "当前固件未返回可用的映射档位"));

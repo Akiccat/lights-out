@@ -51,8 +51,7 @@ internal static class PictureSettings
             try
             {
                 var data = await MonitorCompanion.ReadAsync(adb, token);
-                if (data.GetValueOrDefault("hdrWritable") == 1 && data.TryGetValue("hdr", out int hdr) &&
-                    HdrTone.Accepts(hdr) && (hdr != 0 || data.GetValueOrDefault("hgig") == 1)) values[HdrTone.Key] = hdr;
+                if (data.TryGetValue("hdr", out int hdr) && MonitorCompanion.CanChooseHdr(data, hdr)) values[HdrTone.Key] = hdr;
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { /* Continue with the other picture settings. */ }
         }
