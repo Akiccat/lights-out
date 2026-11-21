@@ -83,7 +83,8 @@ internal sealed class MonitorAdb : IDisposable
         try
         {
             // Keep this server in our job. Closing the panel must not stop anyone else's adb server.
-            server = Process.Start(StartInfo("-L", $"tcp:127.0.0.1:{port}", "--one-device", "lights-out-wireless-only", "server", "nodaemon"))
+            // The Windows ADB server accepts a port-only listener and binds it to loopback by default.
+            server = Process.Start(StartInfo("-L", $"tcp:{port}", "--one-device", "lights-out-wireless-only", "server", "nodaemon"))
                 ?? throw new IOException("无法启动连接组件。");
             job.Add(server);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -136,9 +137,11 @@ internal sealed class MonitorAdb : IDisposable
         Device = null;
         await EnsureServerAsync(token);
         var reply = await RunAsync(["connect", target], token);
-        if (!reply.Contains("connected to " + target, StringComparison.OrdinalIgnoreCase))
-            throw new IOException(reply.Contains("authenticat", StringComparison.OrdinalIgnoreCase)
-                ? "请查看显示器上的调试授权提示，允许后再次点连接。" : $"无法连接 {target}。请确认显示器已开启 ADB 调试，端口与屏上显示一致。\n{reply}");
+        if (!reply.Contains("connected to " + target, StringComparison.OrdinalIgnoreCase) &&
+            !reply.Contains("authenticate to " + target, StringComparison.OrdinalIgnoreCase))
+            throw new IOException($"无法连接 {target}。请确认显示器已开启 ADB 调试，端口与屏上显示一致。\n{reply}");
+        try { await RunAsync(["-s", target, "wait-for-device"], token, timeoutSeconds: 45); }
+        catch (TimeoutException) { throw new TimeoutException("等待显示器授权超时。请在屏上允许本机调试后重新连接。"); }
         var model = await RunAsync(["-s", target, "shell", "getprop", "ro.product.model"], token);
         if (string.IsNullOrWhiteSpace(model)) throw new IOException("连接成功，但显示器没有返回型号。");
         Device = target;

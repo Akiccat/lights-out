@@ -9,7 +9,7 @@
     <UseSharedCompilation>false</UseSharedCompilation>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RestorePackagesPath>$(MSBuildThisFileDirectory).nuget\packages</RestorePackagesPath>
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Company>Lights Out</Company>
   </PropertyGroup>
 </Project>
