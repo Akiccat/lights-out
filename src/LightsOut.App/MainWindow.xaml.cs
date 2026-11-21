@@ -27,6 +27,9 @@ public sealed partial class MainWindow : Window
     private string? inputError;
     private MonitorPanel? monitorPage;
     private MonitorLink menuLink;
+    private readonly Border sidebarMarker = new();
+    private readonly Dictionary<NavigationViewItem, Border> markerSlots = [];
+    private Border? activeMarkerSlot;
     private readonly Dictionary<MonitorSection, NavigationViewItem> monitorItems = [];
     private Alignment alignment;
     private RelativePosition? freePosition;
@@ -45,6 +48,8 @@ public sealed partial class MainWindow : Window
             work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
         Closed += (_, _) => { closed = true; monitorPage?.Dispose(); };
+        sidebarMarker.Style = (Style)ConsoleRoot.Resources["SidebarMarker"];
+        MonitorNav.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => UpdateSidebarMarker());
         SetNavigationLabel(ScaleNav, (string)ScaleNav.Content);
         SetNavigationLabel(MonitorNav, (string)MonitorNav.Content);
         ConsoleRoot.SizeChanged += (_, e) => WorkspaceNav.OpenPaneLength = e.NewSize.Width < 900 ? 152 : 176;
@@ -281,24 +286,24 @@ public sealed partial class MainWindow : Window
     }
     private void SetNavigationLabel(NavigationViewItem item, string title)
     {
-        // Keep the marker in the row. Changing selection never moves a visual between rows.
-        var marker = new Border { Style = (Style)ConsoleRoot.Resources["SidebarMarker"], Opacity = 0 };
+        var slot = new Border { Width = 3, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        markerSlots.Add(item, slot);
         var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        label.Children.Add(marker);
+        label.Children.Add(slot);
         label.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
         item.Content = label;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
-        void UpdateMarker(DependencyObject sender, DependencyProperty property)
-        {
-            var row = (NavigationViewItem)sender;
-            marker.Opacity = row.IsSelected || (!row.IsExpanded && row.IsChildSelected) ? 1 : 0;
-        }
-        item.RegisterPropertyChangedCallback(NavigationViewItem.IsSelectedProperty, UpdateMarker);
-        if (item == MonitorNav)
-        {
-            item.RegisterPropertyChangedCallback(NavigationViewItem.IsChildSelectedProperty, UpdateMarker);
-            item.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, UpdateMarker);
-        }
+    }
+
+    private void UpdateSidebarMarker()
+    {
+        var selected = WorkspaceNav.SelectedItem as NavigationViewItem;
+        if (selected?.Tag is string && !MonitorNav.IsExpanded) selected = MonitorNav;
+        var slot = selected == null ? null : markerSlots.GetValueOrDefault(selected);
+        if (slot == activeMarkerSlot) return;
+        if (activeMarkerSlot != null) activeMarkerSlot.Child = null;
+        activeMarkerSlot = slot;
+        if (slot != null) slot.Child = sidebarMarker;
     }
 
     private void UpdateMonitorMenus(MonitorLink link)
@@ -338,7 +343,9 @@ public sealed partial class MainWindow : Window
 
     private async void WorkspaceChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (ScaleWorkspace == null || args.SelectedItem is not NavigationViewItem item) return;
+        if (ScaleWorkspace == null) return;
+        UpdateSidebarMarker();
+        if (args.SelectedItem is not NavigationViewItem item) return;
         bool child = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);
         bool monitor = child || item == MonitorNav;
         ScaleWorkspace.Visibility = ScaleFooter.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
