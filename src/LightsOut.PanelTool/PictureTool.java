@@ -130,10 +130,7 @@ public final class PictureTool {
     }
 
     private static ClassLoader vendorLoader() throws Exception {
-        Constructor<?> constructor = Class.forName("dalvik.system.PathClassLoader")
-                .getConstructor(String.class, String.class, ClassLoader.class);
-        return (ClassLoader) constructor.newInstance(
-                CONFIG_JAR + ":" + CONFIG_APK, NATIVE_LIBS, ClassLoader.getSystemClassLoader());
+        return PanelLoader.vendor();
     }
 
     /// <summary>

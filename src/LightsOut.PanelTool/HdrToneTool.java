@@ -84,10 +84,7 @@ public final class HdrToneTool {
     }
 
     private static void load() throws Exception {
-        Constructor<?> constructor = Class.forName("dalvik.system.PathClassLoader")
-                .getConstructor(String.class, String.class, ClassLoader.class);
-        ClassLoader loader = (ClassLoader) constructor.newInstance(
-                CONFIG_JAR + ":" + CONFIG_APK, NATIVE_LIBS, ClassLoader.getSystemClassLoader());
+        ClassLoader loader = PanelLoader.vendor();
 
         Class<?> nativeClass = loader.loadClass("com.mediatek.twoworlds.tv.TVNative");
         configGet = nativeClass.getDeclaredMethod("getConfigValue_native", int.class, String.class);

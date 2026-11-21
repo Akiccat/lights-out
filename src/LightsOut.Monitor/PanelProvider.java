@@ -27,6 +27,10 @@ public final class PanelProvider extends ContentProvider {
             result.putString("status", AdbKeepAlive.restore(getContext()));
             return result;
         }
+        if ("guardianProbe".equals(method) && getContext() != null) {
+            result.putString("status", AdbKeepAlive.probe(getContext()));
+            return result;
+        }
         // Run SDK calls under the ordinary companion application's identity.
         long caller = Binder.clearCallingIdentity();
         try { return PanelControl.call(getContext(), method, key); }

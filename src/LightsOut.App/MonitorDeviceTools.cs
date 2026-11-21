@@ -112,13 +112,15 @@ public sealed partial class MonitorPanel
             : status.Contains("adbd=down", StringComparison.Ordinal) ? "无线 ADB 未运行"
             : "状态未知";
         int at = status.IndexOf("last=", StringComparison.Ordinal);
-        string last = at < 0 ? "尚无记录" : status[(at + 5)..] switch
-        {
-            "ok" => "上次恢复成功",
-            "never" => "开机后还没执行过",
-            var other => "上次恢复返回 " + other
-        };
-        return running + " · " + last;
+        if (at < 0) return running + " · 尚无记录";
+        string last = status[(at + 5)..];
+        string described =
+            last == "never" ? "开机后还没执行过"
+            : last.StartsWith("probe=", StringComparison.Ordinal) ? "最近一次自检 " + (last[6..] == "ok" ? "通过" : last[6..])
+            : last.Contains("adbd=up", StringComparison.Ordinal) ? "上次恢复成功"
+            : last.Contains("switches=ok", StringComparison.Ordinal) ? "开关已写入，但 ADB 仍未启动"
+            : "上次恢复未生效（" + last.Replace("switches=", "开关 ").Replace("tvservice=", "电视服务 ") + "）";
+        return running + " · " + described;
     }
 
     private void ConfirmButton(string label, string explanation, Func<Task> action)
@@ -212,7 +214,7 @@ public sealed partial class MonitorPanel
         try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("ADB 保活");
-        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.4。"));
+        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.5。"));
         try
         {
             var status = await MonitorCompanion.GuardianAsync(adb, false, Token);
