@@ -46,7 +46,7 @@ public sealed partial class MainWindow : Window
         {
             var button = new ToggleButton { Content = PositionNames[i], Tag = (Alignment)i,
                 HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 28,
-                Padding = new Thickness(3, 2, 3, 2), CornerRadius = new CornerRadius(14), FontSize = 13 };
+                Padding = new Thickness(3, 2, 3, 2), CornerRadius = new CornerRadius(14) };
             Grid.SetColumn(button, i % 3); Grid.SetRow(button, i / 3);
             button.Click += (_, _) => { alignment = (Alignment)button.Tag; freePosition = null; Preview(); };
             AlignmentGrid.Children.Add(button);

@@ -29,6 +29,22 @@
                     <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#F6EFDE"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+            <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei UI, Noto Sans SC, Segoe UI</FontFamily>
+            <Style x:Key="InterfaceTextStyle" TargetType="TextBlock">
+                <Setter Property="FontFamily" Value="{StaticResource ContentControlThemeFontFamily}"/>
+                <Setter Property="FontWeight" Value="Normal"/>
+            </Style>
+            <Style TargetType="ComboBoxItem">
+                <Setter Property="FontFamily" Value="{StaticResource ContentControlThemeFontFamily}"/>
+            </Style>
+            <DataTemplate x:Key="DialogTitleTemplate">
+                <TextBlock Text="{Binding}" Style="{StaticResource InterfaceTextStyle}" FontSize="20"
+                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
+            </DataTemplate>
+            <Style TargetType="ContentDialog">
+                <Setter Property="Language" Value="zh-CN"/>
+                <Setter Property="TitleTemplate" Value="{StaticResource DialogTitleTemplate}"/>
+            </Style>
             <CornerRadius x:Key="ControlCornerRadius">11</CornerRadius>
             <CornerRadius x:Key="OverlayCornerRadius">15</CornerRadius>
         </ResourceDictionary>
