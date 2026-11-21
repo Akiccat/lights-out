@@ -14,7 +14,7 @@
             <Grid Padding="0" ColumnSpacing="8">
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock Text="显示器工具" FontSize="26" VerticalAlignment="Center"/>
-                <Button x:Name="SavePreset" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="SavePreset_Click"
+                <Button x:Name="SavePreset" Visibility="Collapsed" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="SavePreset_Click"
                         AutomationProperties.Name="保存显示器预设" VerticalAlignment="Center">
                     <StackPanel Spacing="7" Orientation="Horizontal"><FontIcon Glyph="&#xE74E;" FontSize="14"/><TextBlock Text="保存预设"/></StackPanel>
                 </Button>
@@ -24,7 +24,7 @@
                     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                     <FontIcon Glyph="&#xE7F4;" FontSize="24" Foreground="#F3D994"/>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
-                        <TextBlock x:Name="DeviceTitle" Text="当前显示器" FontSize="17" Foreground="#FFF9EA" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="DeviceTitle" Text="未连接显示器" FontSize="17" Foreground="#FFF9EA" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="DeviceDetail" FontSize="12" Foreground="#D6E6D7" TextWrapping="Wrap"/>
                     </StackPanel>
                     <Button x:Name="Reconnect" Grid.Column="2" Content="连接上次设备" Click="Connect_Click"
@@ -39,8 +39,13 @@
                 <Border x:Name="Network" Style="{StaticResource Card}" VerticalAlignment="Top">
                     <StackPanel Spacing="10">
                         <TextBlock Text="连接设置" FontSize="20"/>
-                        <ComboBox x:Name="WiredDisplays" Header="显示线连接的屏幕" HorizontalAlignment="Stretch"
-                                  SelectionChanged="WiredDisplayChanged"/>
+                        <TextBlock Text="显示线连接的屏幕"/>
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <ComboBox x:Name="WiredDisplays" MinWidth="0" HorizontalAlignment="Stretch" DropDownOpened="WiredDisplays_Opened"
+                                      PlaceholderText="选择显示器" AutomationProperties.Name="显示线连接的屏幕"/>
+                            <Button x:Name="WiredConnect" Grid.Column="1" Content="连接有线屏幕" Click="WiredConnect_Click"/>
+                        </Grid>
                         <TextBlock Text="无线调试" Margin="0,4,0,-4"/>
                         <Grid ColumnSpacing="6">
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -64,7 +69,7 @@
                         </Expander>
                     </StackPanel>
                 </Border>
-                <Border x:Name="SectionCard" Grid.Row="1" Style="{StaticResource Card}" VerticalAlignment="Top">
+                <Border x:Name="SectionCard" Visibility="Collapsed" Grid.Row="1" Style="{StaticResource Card}" VerticalAlignment="Top">
                     <StackPanel Spacing="9">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>

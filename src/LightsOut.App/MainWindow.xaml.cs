@@ -26,6 +26,8 @@ public sealed partial class MainWindow : Window
     private LayoutRequest? request;
     private string? inputError;
     private MonitorPanel? monitorPage;
+    private MonitorLink menuLink;
+    private readonly Dictionary<MonitorSection, NavigationViewItem> monitorItems = [];
     private Alignment alignment;
     private RelativePosition? freePosition;
 
@@ -43,8 +45,8 @@ public sealed partial class MainWindow : Window
             work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
         Closed += (_, _) => { closed = true; monitorPage?.Dispose(); };
-        foreach (var (section, title) in MonitorPanel.Sections)
-            MonitorNav.MenuItems.Add(new NavigationViewItem { Content = title, Tag = section.ToString() });
+        SetNavigationLabel(ScaleNav, (string)ScaleNav.Content);
+        SetNavigationLabel(MonitorNav, (string)MonitorNav.Content);
         ConsoleRoot.SizeChanged += (_, e) => WorkspaceNav.OpenPaneLength = e.NewSize.Width < 900 ? 152 : 176;
         WorkspaceNav.SelectedItem = ScaleNav;
         Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 760);
@@ -277,27 +279,68 @@ public sealed partial class MainWindow : Window
     {
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
     }
-    private void SelectMonitorSection(MonitorSection section)
+    private void SetNavigationLabel(NavigationViewItem item, string title)
     {
-        MonitorNav.IsExpanded = true;
-        WorkspaceNav.SelectedItem = MonitorNav.MenuItems.Cast<NavigationViewItem>().Single(item => item.Tag as string == section.ToString());
+        // Keep the marker in the row. Changing selection never moves a visual between rows.
+        var marker = new Border { Style = (Style)ConsoleRoot.Resources["SidebarMarker"], Opacity = 0 };
+        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        label.Children.Add(marker);
+        label.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
+        item.Content = label;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
+        void UpdateMarker(DependencyObject sender, DependencyProperty property)
+        {
+            var row = (NavigationViewItem)sender;
+            marker.Opacity = row.IsSelected || (!row.IsExpanded && row.IsChildSelected) ? 1 : 0;
+        }
+        item.RegisterPropertyChangedCallback(NavigationViewItem.IsSelectedProperty, UpdateMarker);
+        if (item == MonitorNav)
+        {
+            item.RegisterPropertyChangedCallback(NavigationViewItem.IsChildSelectedProperty, UpdateMarker);
+            item.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, UpdateMarker);
+        }
     }
 
-    private void WorkspaceInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    private void UpdateMonitorMenus(MonitorLink link)
     {
-        if (args.InvokedItemContainer == MonitorNav && MonitorHost.Visibility != Visibility.Visible)
-            // Let the native item finish expanding before selecting its child.
-            DispatcherQueue.TryEnqueue(() =>
+        if (menuLink == link) return;
+        menuLink = link;
+        bool onMonitor = MonitorHost.Visibility == Visibility.Visible;
+        if (onMonitor && link == MonitorLink.None) WorkspaceNav.SelectedItem = MonitorNav;
+        int index = 0;
+        foreach (var (section, title) in MonitorPanel.Sections)
+        {
+            monitorItems.TryGetValue(section, out var item);
+            if (link == MonitorLink.None || !MonitorPanel.Available(section, link))
             {
-                if (!closed && Equals(WorkspaceNav.SelectedItem, ScaleNav))
-                    SelectMonitorSection(monitorPage?.CurrentSection ?? MonitorSection.Connection);
-            });
+                if (item != null) MonitorNav.MenuItems.Remove(item);
+                continue;
+            }
+            if (item == null)
+            {
+                item = new NavigationViewItem { Tag = section.ToString() };
+                SetNavigationLabel(item, title);
+                monitorItems.Add(section, item);
+            }
+            if (!MonitorNav.MenuItems.Contains(item)) MonitorNav.MenuItems.Insert(index, item);
+            index++;
+        }
+        if (link == MonitorLink.None) MonitorNav.IsExpanded = false;
+        else if (onMonitor) SelectMonitorSection(monitorPage?.CurrentSection ?? MonitorSection.Connection);
+    }
+
+    private void SelectMonitorSection(MonitorSection section)
+    {
+        if (menuLink == MonitorLink.None) { WorkspaceNav.SelectedItem = MonitorNav; return; }
+        MonitorNav.IsExpanded = true;
+        WorkspaceNav.SelectedItem = monitorItems[section];
     }
 
     private async void WorkspaceChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
         if (ScaleWorkspace == null || args.SelectedItem is not NavigationViewItem item) return;
-        bool monitor = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);
+        bool child = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);
+        bool monitor = child || item == MonitorNav;
         ScaleWorkspace.Visibility = ScaleFooter.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
         MonitorHost.Visibility = monitor ? Visibility.Visible : Visibility.Collapsed;
         if (!monitor) return;
@@ -305,7 +348,7 @@ public sealed partial class MainWindow : Window
         {
             monitorPage = new MonitorPanel(AppWindow.Id,
                 requested => { if (MonitorHost.Visibility == Visibility.Visible) SelectMonitorSection(requested); },
-                enabled => MonitorNav.IsEnabled = enabled);
+                enabled => MonitorNav.IsEnabled = enabled, UpdateMonitorMenus);
             MonitorHost.Content = monitorPage;
         }
         await monitorPage.ShowSectionAsync(section);

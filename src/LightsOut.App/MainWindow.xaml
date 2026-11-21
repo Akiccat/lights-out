@@ -12,6 +12,10 @@
             <SolidColorBrush x:Key="Orange" Color="#E27937"/>
             <SolidColorBrush x:Key="Gold" Color="#EDB545"/>
             <Style TargetType="TextBlock" BasedOn="{StaticResource InterfaceTextStyle}"/>
+            <Style x:Key="SidebarMarker" TargetType="Border">
+                <Setter Property="Width" Value="3"/><Setter Property="Height" Value="16"/>
+                <Setter Property="CornerRadius" Value="2"/><Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}"/>
+            </Style>
             <Style x:Key="SectionHeading" TargetType="TextBlock" BasedOn="{StaticResource InterfaceTextStyle}">
                 <Setter Property="FontSize" Value="18"/>
                 <Setter Property="Foreground" Value="{StaticResource Ink}"/>
@@ -44,8 +48,9 @@
         <NavigationView x:Name="WorkspaceNav" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="176"
                         IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False" IsSettingsVisible="False"
                         IsTitleBarAutoPaddingEnabled="False" IsPaneOpen="True" AlwaysShowHeader="False"
-                        SelectionChanged="WorkspaceChanged" ItemInvoked="WorkspaceInvoked" AutomationProperties.Name="工作区导航">
+                        SelectionChanged="WorkspaceChanged" AutomationProperties.Name="工作区导航">
             <NavigationView.Resources>
+                <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent"/>
                 <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#ECE4D0"/>
                 <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#F3ECD9"/>
                 <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#C5BCA4"/>
@@ -55,7 +60,7 @@
                 <NavigationViewItem x:Name="ScaleNav" Content="窗口缩放">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE740;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
-                <NavigationViewItem x:Name="MonitorNav" Content="显示器工具" SelectsOnInvoked="False">
+                <NavigationViewItem x:Name="MonitorNav" Content="显示器工具">
                     <NavigationViewItem.Icon><FontIcon Glyph="&#xE7F4;"/></NavigationViewItem.Icon>
                 </NavigationViewItem>
             </NavigationView.MenuItems>

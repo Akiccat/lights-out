@@ -179,10 +179,12 @@ internal sealed class MonitorAdb : IDisposable
     public Task<string> ShellAsync(string[] args, CancellationToken token) =>
         RunAsync(["-s", Device ?? throw new IOException("请先连接显示器。"), "shell", .. args], token);
 
-    public async Task PingAsync(CancellationToken token)
+    public async Task CheckConnectionAsync(bool keepAlive, CancellationToken token)
     {
-        var response = await RunAsync(["-s", Device ?? throw new IOException("无线连接已断开。"), "shell", "echo", "lightsout"], token, timeoutSeconds: 5);
-        if (response != "lightsout") throw new IOException("显示器未响应。");
+        var device = Device ?? throw new IOException("无线连接已断开。");
+        string[] probe = keepAlive ? ["-s", device, "shell", "echo", "lightsout"] : ["-s", device, "get-state"];
+        var response = await RunAsync(probe, token, timeoutSeconds: 5);
+        if (response != (keepAlive ? "lightsout" : "device")) throw new IOException("显示器未响应。");
     }
 
     public async Task InstallPackageAsync(string path, CancellationToken token)

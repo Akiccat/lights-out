@@ -1,5 +1,6 @@
 using LightsOut.App.MonitorTools;
 using LightsOut.Core;
+using LightsOut.Windows;
 using Microsoft.UI.Xaml;
 
 namespace LightsOut.App;
@@ -36,9 +37,8 @@ public sealed partial class MonitorPanel
 
     private void StartConnectionMonitoring()
     {
-        if (KeepConnection.IsChecked != true || adb.Device == null) return;
-        monitoredAddress = adb.Device;
-        connectionTimer.Start();
+        monitoredAddress = KeepConnection.IsChecked == true ? adb.Device : null;
+        if (Link != MonitorLink.None) connectionTimer.Start();
     }
 
     private void StopConnectionMonitoring()
@@ -50,12 +50,12 @@ public sealed partial class MonitorPanel
 
     private async void ConnectionTimer_Tick(object? sender, object e)
     {
-        if (working || connectionCheck != null || monitoredAddress is not { } address || lifetime.IsCancellationRequested) return;
+        if (working || connectionCheck != null || lifetime.IsCancellationRequested) return;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
         checkCancellation = cancellation;
         try
         {
-            connectionCheck = CheckConnectionAsync(address, cancellation.Token);
+            connectionCheck = CheckConnectionAsync(cancellation.Token);
             await connectionCheck;
         }
         finally
@@ -67,20 +67,33 @@ public sealed partial class MonitorPanel
             await WorkAsync(() => Task.CompletedTask);
     }
 
-    private async Task CheckConnectionAsync(string address, CancellationToken token)
+    private async Task CheckConnectionAsync(CancellationToken token)
     {
-        bool wasConnected = adb.Device != null;
+        bool hadWireless = adb.Device != null;
         try
         {
-            if (wasConnected) { await adb.PingAsync(token); return; }
-            wirelessModel = await adb.ConnectAsync(address, token, waitForAuthorization: false);
+            if (display is { } wired)
+            {
+                var screens = await Task.Run(DesktopCatalog.Displays, token);
+                if (token.IsCancellationRequested || screens.Any(d => d.DeviceId == wired.DeviceId)) return;
+                display = null;
+                connectionTimer.Stop();
+            }
+            else if (hadWireless)
+            {
+                await adb.CheckConnectionAsync(keepAlive: KeepConnection.IsChecked == true, token);
+                return;
+            }
+            else if (monitoredAddress is { } address)
+                wirelessModel = await adb.ConnectAsync(address, token, waitForAuthorization: false);
+            else return;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex) when (ex is IOException or TimeoutException or System.ComponentModel.Win32Exception or InvalidOperationException or System.Net.Sockets.SocketException or UnauthorizedAccessException)
         {
-            if (token.IsCancellationRequested) return;
-            if (!wasConnected) return;
+            if (token.IsCancellationRequested || !hadWireless) return;
             adb.Dispose();
+            if (monitoredAddress == null) connectionTimer.Stop();
         }
         deviceKey = null;
         selectedPreset = null;
@@ -91,12 +104,6 @@ public sealed partial class MonitorPanel
     private async Task RenderCompanionPageAsync(bool? expectedInstalled = null)
     {
         ToolsList.Children.Add(Label("电视上的应用名为「Lights Out 显示器控制」。它为电脑端读取响应时间、HDR 色调映射和色域等画质参数。"));
-        if (adb.Device == null)
-        {
-            Notice.Text = WaitingToReconnect ? "等待无线连接恢复后即可检测组件。" : "连接上方的无线调试后即可检测电视端组件。";
-            return;
-        }
-
         bool installed;
         try { installed = await MonitorCompanion.InstalledAsync(adb, Token); }
         catch (Exception ex) when (ex is IOException or TimeoutException)

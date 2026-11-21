@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Automation;
 
 namespace LightsOut.App;
 
+internal enum MonitorLink { None, Wired, Wireless }
 internal enum MonitorSection { Connection, Picture, Games, Sources, Remote, Maintenance, Presets }
 
 public sealed partial class MonitorPanel : UserControl, IDisposable
@@ -19,7 +20,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private DisplayInfo? display;
     private string? wiredDeviceId;
     private string? wirelessModel, lastAddress;
-    private bool selectingDisplay;
+    private MonitorLink Link => adb.Device != null ? MonitorLink.Wireless : display != null ? MonitorLink.Wired : MonitorLink.None;
+    internal static bool Available(MonitorSection section, MonitorLink link) =>
+        section == MonitorSection.Connection || link == MonitorLink.Wireless ||
+        (link == MonitorLink.Wired && section is MonitorSection.Picture or MonitorSection.Presets);
     private ContentDialog? openDialog;
     private readonly Microsoft.UI.WindowId owner;
     private readonly Queue<string> history = new();
@@ -35,13 +39,15 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     internal MonitorSection CurrentSection { get; private set; } = MonitorSection.Connection;
     private readonly Action<MonitorSection> selectSection;
     private readonly Action<bool> enableNavigation;
+    private readonly Action<MonitorLink> updateMenus;
     private bool ready;
 
-    internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation)
+    internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation, Action<MonitorLink> updateMenus)
     {
         this.owner = owner;
         this.selectSection = selectSection;
         this.enableNavigation = enableNavigation;
+        this.updateMenus = updateMenus;
         InitializeComponent();
         InitializeConnectionMonitoring();
         if (File.Exists(MonitorAdb.AddressFile))
@@ -68,26 +74,36 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private void LoadWiredDisplays()
     {
-        selectingDisplay = true;
-        try
+        var devices = DesktopCatalog.Displays();
+        var preferred = (WiredDisplays.SelectedItem as ComboBoxItem)?.Tag as DisplayInfo;
+        if (display is { } connected)
         {
-            var devices = DesktopCatalog.Displays();
-            display = devices.FirstOrDefault(d => d.DeviceId == (wiredDeviceId ?? display?.DeviceId))
-                ?? devices.FirstOrDefault(d => d.IsPrimary) ?? devices.FirstOrDefault();
-            var items = devices.Select(d => new ComboBoxItem { Tag = d,
-                Content = $"{d.FriendlyName} · {d.Bounds.Width} × {d.Bounds.Height} · {d.DeviceName.Split('\\').Last()}" }).ToArray();
-            WiredDisplays.ItemsSource = items;
-            WiredDisplays.SelectedItem = items.FirstOrDefault(i => ((DisplayInfo)i.Tag).DeviceId == display?.DeviceId);
+            display = devices.FirstOrDefault(d => d.DeviceId == connected.DeviceId);
+            if (display == null) connectionTimer.Stop();
         }
-        finally { selectingDisplay = false; }
+        var candidate = devices.FirstOrDefault(d => d.DeviceId == (display?.DeviceId ?? preferred?.DeviceId ?? wiredDeviceId))
+            ?? devices.FirstOrDefault(d => d.IsPrimary) ?? devices.FirstOrDefault();
+        var items = devices.Select(d => new ComboBoxItem { Tag = d,
+            Content = $"{d.FriendlyName} · {d.Bounds.Width} × {d.Bounds.Height} · {d.DeviceName.Split(Path.DirectorySeparatorChar).Last()}" }).ToArray();
+        WiredDisplays.ItemsSource = items;
+        WiredDisplays.SelectedItem = items.FirstOrDefault(i => ((DisplayInfo)i.Tag).DeviceId == candidate?.DeviceId);
         ShowDevice();
     }
 
     private void ShowDevice()
     {
-        DeviceTitle.Text = adb.Device != null ? wirelessModel ?? "无线显示器" : display?.FriendlyName ?? "未选择显示器";
+        var link = Link;
+        if (!Available(CurrentSection, link))
+        {
+            CurrentSection = MonitorSection.Connection;
+            PageScroll.ChangeView(null, 0, null, true);
+        }
+        updateMenus(link);
+        SavePreset.Visibility = link == MonitorLink.None ? Visibility.Collapsed : Visibility.Visible;
+        DeviceTitle.Text = adb.Device != null ? wirelessModel ?? "无线显示器" : display?.FriendlyName ?? "未连接显示器";
         DeviceDetail.Text = adb.Device != null ? $"无线调试已连接 · {adb.Device}" :
-            display != null ? $"显示线 · {display.Bounds.Width} × {display.Bounds.Height} · {display.DeviceName.Split('\\').Last()}" : "在「连接与组件」选择设备";
+            display != null ? $"有线控制已连接 · {display.Bounds.Width} × {display.Bounds.Height}" : "";
+        DeviceDetail.Visibility = link != MonitorLink.None || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
         if (WaitingToReconnect)
         {
             DeviceTitle.Text = "无线连接已中断";
@@ -96,23 +112,41 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Reconnect.Visibility = adb.Device == null && MonitorAdb.Installed && !string.IsNullOrWhiteSpace(lastAddress)
             ? Visibility.Visible : Visibility.Collapsed;
         if (lastAddress != null) ToolTipService.SetToolTip(Reconnect, lastAddress);
-        WiredDisplays.IsEnabled = adb.Device == null && !WaitingToReconnect;
+        WiredDisplays.IsEnabled = link == MonitorLink.None && !WaitingToReconnect;
+        WiredConnect.IsEnabled = display != null || (WiredDisplays.IsEnabled && WiredDisplays.Items.Count > 0);
+        WiredConnect.Content = display == null ? "连接有线屏幕" : "断开有线连接";
         DisconnectButton.Visibility = adb.Device != null || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private async void WiredDisplayChanged(object sender, SelectionChangedEventArgs e)
+    private void WiredDisplays_Opened(object sender, object e)
     {
-        if (selectingDisplay || adb.Device != null || WiredDisplays.SelectedItem is not ComboBoxItem { Tag: DisplayInfo chosen }) return;
-        await WorkAsync(async () =>
-        {
-            display = chosen;
-            wiredDeviceId = chosen.DeviceId;
-            selectedPreset = null;
-            ShowDevice();
-            await RenderAsync();
-            JsonFiles.Write(WiredChoice, chosen.DeviceId);
-        });
+        try { LoadWiredDisplays(); }
+        catch (Exception ex) { Notice.Text = ex.Message; }
     }
+
+    private async void WiredConnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    {
+        if (adb.Device != null || WaitingToReconnect) return;
+        if (display == null)
+        {
+            if (WiredDisplays.SelectedItem is not ComboBoxItem { Tag: DisplayInfo chosen }) return;
+            var values = await Task.Run(() => MonitorPicture.Read(chosen), Token);
+            if (values.Brightness == null && values.Contrast == null)
+                throw new IOException("显示器未返回可调的亮度或对比度，请检查 DDC/CI 开关。");
+            JsonFiles.Write(WiredChoice, chosen.DeviceId);
+            wiredDeviceId = chosen.DeviceId;
+            display = chosen;
+            StartConnectionMonitoring();
+        }
+        else
+        {
+            StopConnectionMonitoring();
+            display = null;
+        }
+        selectedPreset = null;
+        ShowDevice();
+        await RenderAsync();
+    });
 
     private void ShowInstallState()
     {
@@ -154,7 +188,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 ReadProgress.Visibility = Visibility.Collapsed;
                 enableNavigation(true);
                 PageScroll.IsEnabled = Reconnect.IsEnabled = true;
-                SavePreset.IsEnabled = !WaitingToReconnect && (adb.Device != null || display != null);
+                SavePreset.IsEnabled = Link != MonitorLink.None;
             }
         }
     }
@@ -193,14 +227,16 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         try { wirelessModel = await adb.ConnectAsync(Address.Text, Token); }
         catch
         {
+            StartConnectionMonitoring();
             ShowDevice();
             await NavigateAsync(MonitorSection.Connection);
             throw;
         }
+        display = null;
         lastAddress = adb.Device!;
-        JsonFiles.Write(MonitorAdb.AddressFile, lastAddress);
         StartConnectionMonitoring();
         ShowDevice();
+        JsonFiles.Write(MonitorAdb.AddressFile, lastAddress);
         if (firstConnection) await NavigateAsync(MonitorSection.Connection);
         else await RenderAsync();
     });
@@ -228,7 +264,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     internal Task ShowSectionAsync(MonitorSection section)
     {
-        if (section == CurrentSection) return Task.CompletedTask;
+        if (!Available(section, Link) || section == CurrentSection) return Task.CompletedTask;
         CurrentSection = section;
         PageScroll.ChangeView(null, 0, null, true);
         return ready ? WorkAsync(() => RenderSelectedPageAsync(section == MonitorSection.Connection)) : Task.CompletedTask;
@@ -252,12 +288,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private void ArrangeSectionCards()
     {
         bool connection = CurrentSection == MonitorSection.Connection;
-        bool sideBySide = connection && PageScroll.ActualWidth >= 760;
+        bool companion = connection && Link == MonitorLink.Wireless;
+        SectionCard.Visibility = !connection || companion ? Visibility.Visible : Visibility.Collapsed;
+        bool sideBySide = companion && PageScroll.ActualWidth >= 760;
         ComponentColumn.Width = sideBySide ? new GridLength(0.85, GridUnitType.Star) : new GridLength(0);
         SectionCards.ColumnSpacing = sideBySide ? 12 : 0;
-        SectionCards.RowSpacing = connection && !sideBySide ? 12 : 0;
+        SectionCards.RowSpacing = companion && !sideBySide ? 12 : 0;
         Grid.SetColumn(SectionCard, sideBySide ? 1 : 0);
-        Grid.SetRow(SectionCard, connection && !sideBySide ? 1 : 0);
+        Grid.SetRow(SectionCard, companion && !sideBySide ? 1 : 0);
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -376,12 +414,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ArrangeSectionCards();
         if (connection)
         {
-            await RenderCompanionPageAsync();
-            return;
-        }
-        if (WaitingToReconnect)
-        {
-            Notice.Text = "正在重连上次的显示器。若屏上已关闭 ADB 调试，请重新开启。";
+            if (Link == MonitorLink.Wireless) await RenderCompanionPageAsync();
+            else Notice.Text = WaitingToReconnect ? "正在重连上次的显示器。" : "";
             return;
         }
         if (page == MonitorSection.Presets)
