@@ -14,13 +14,22 @@ internal static class MonitorCompanion
     internal static readonly PictureControl Color = new("灯光颜色", "atmosphere_light_color_value", 0, 4,
         [(0,"冰蓝"), (1,"流金"), (2,"天青"), (3,"草地"), (4,"日落")]);
 
-    internal static async Task<Dictionary<string, int>> ReadAsync(MonitorAdb adb, CancellationToken token)
+    internal static async Task<int?> ProtocolAsync(MonitorAdb adb, CancellationToken token)
     {
         var installed = await adb.ShellAsync(["pm", "list", "packages", "lightsout.monitor"], token);
-        if (!installed.Split('\n', StringSplitOptions.TrimEntries).Contains("package:lightsout.monitor"))
-            throw new FileNotFoundException("显示器尚未安装直调组件。");
+        if (installed.Length == 0) return null;
+        var packages = installed.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (packages.Any(p => !p.StartsWith("package:", StringComparison.Ordinal))) throw new IOException("未能读取显示器应用列表。");
+        if (!packages.Contains("package:lightsout.monitor")) return null;
         var version = await CallAsync(adb, "version", token);
-        if (version.GetValueOrDefault("protocol") != 1) throw new IOException("显示器控制组件版本不兼容。");
+        if (!version.TryGetValue("protocol", out var protocol)) throw new IOException("已安装，组件未返回协议版本。");
+        return protocol;
+    }
+
+    internal static async Task<Dictionary<string, int>> ReadAsync(MonitorAdb adb, CancellationToken token)
+    {
+        var protocol = await ProtocolAsync(adb, token) ?? throw new FileNotFoundException("显示器尚未安装直调组件。");
+        if (protocol != 1) throw new IOException("显示器控制组件版本不兼容。");
         return await CallAsync(adb, "read", token);
     }
 

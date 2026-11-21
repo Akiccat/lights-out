@@ -110,6 +110,8 @@ internal sealed class MonitorAdb : IDisposable
             }
             throw new IOException("连接组件提前退出，请重新连接。");
         }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        { Dispose(); throw new TimeoutException("启动本地 ADB 连接超时。"); }
         catch { Dispose(); throw; }
     }
 
@@ -144,19 +146,23 @@ internal sealed class MonitorAdb : IDisposable
         finally { if (!process.HasExited) process.Kill(); }
     }
 
-    public async Task<string> ConnectAsync(string address, CancellationToken token)
+    public async Task<string> ConnectAsync(string address, CancellationToken token, bool waitForAuthorization = true)
     {
         var target = Address(address, 5555);
         InvalidateCapabilities();
         Device = null;
         await EnsureServerAsync(token);
-        var reply = await RunAsync(["connect", target], token);
+        var reply = await RunAsync(["connect", target], token, timeoutSeconds: waitForAuthorization ? 18 : 5);
         if (!reply.Contains("connected to " + target, StringComparison.OrdinalIgnoreCase) &&
             !reply.Contains("authenticate to " + target, StringComparison.OrdinalIgnoreCase))
             throw new IOException($"无法连接 {target}。请确认显示器已开启 ADB 调试，端口与屏上显示一致。\n{reply}");
-        try { await RunAsync(["-s", target, "wait-for-device"], token, timeoutSeconds: 45); }
-        catch (TimeoutException) { throw new TimeoutException("等待显示器授权超时。请在屏上允许本机调试后重新连接。"); }
-        var model = await RunAsync(["-s", target, "shell", "getprop", "ro.product.model"], token);
+        if (waitForAuthorization)
+        {
+            try { await RunAsync(["-s", target, "wait-for-device"], token, timeoutSeconds: 45); }
+            catch (TimeoutException) { throw new TimeoutException("等待显示器授权超时。请在屏上允许本机调试后重新连接。"); }
+        }
+        var model = await RunAsync(["-s", target, "shell", "getprop", "ro.product.model"], token,
+            timeoutSeconds: waitForAuthorization ? 18 : 5);
         if (string.IsNullOrWhiteSpace(model)) throw new IOException("连接成功，但显示器没有返回型号。");
         Device = target;
         return model;
@@ -172,6 +178,12 @@ internal sealed class MonitorAdb : IDisposable
 
     public Task<string> ShellAsync(string[] args, CancellationToken token) =>
         RunAsync(["-s", Device ?? throw new IOException("请先连接显示器。"), "shell", .. args], token);
+
+    public async Task PingAsync(CancellationToken token)
+    {
+        var response = await RunAsync(["-s", Device ?? throw new IOException("无线连接已断开。"), "shell", "echo", "lightsout"], token, timeoutSeconds: 5);
+        if (response != "lightsout") throw new IOException("显示器未响应。");
+    }
 
     public async Task InstallPackageAsync(string path, CancellationToken token)
     {

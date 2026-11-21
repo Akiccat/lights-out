@@ -28,6 +28,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         this.owner = owner;
         InitializeComponent();
+        InitializeConnectionMonitoring();
         if (File.Exists(MonitorAdb.AddressFile))
         {
             try { Address.Text = lastAddress = JsonFiles.Read<string>(MonitorAdb.AddressFile); }
@@ -73,11 +74,18 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         DeviceTitle.Text = adb.Device != null ? wirelessModel ?? "无线显示器" : display?.FriendlyName ?? "未选择显示器";
         DeviceDetail.Text = adb.Device != null ? $"无线调试已连接 · {adb.Device}" :
             display != null ? $"显示线 · {display.Bounds.Width} × {display.Bounds.Height} · {display.DeviceName.Split('\\').Last()}" : "打开连接设置选择设备";
+        if (WaitingToReconnect)
+        {
+            DeviceTitle.Text = "无线连接已中断";
+            DeviceDetail.Text = $"正在等待 {monitoredAddress} 恢复 ADB";
+        }
         Reconnect.Visibility = adb.Device == null && MonitorAdb.Installed && !string.IsNullOrWhiteSpace(lastAddress)
             ? Visibility.Visible : Visibility.Collapsed;
         if (lastAddress != null) ToolTipService.SetToolTip(Reconnect, lastAddress);
-        WiredDisplays.IsEnabled = adb.Device == null;
-        DisconnectButton.Visibility = adb.Device != null ? Visibility.Visible : Visibility.Collapsed;
+        WiredDisplays.IsEnabled = adb.Device == null && !WaitingToReconnect;
+        DisconnectButton.Visibility = adb.Device != null || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
+        CheckCompanion.IsEnabled = InstallCompanion.IsEnabled = adb.Device != null;
+        if (adb.Device == null) CompanionStatus.Text = "连接显示器后可检测。";
     }
 
     private async void ConnectionSettings_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -89,6 +97,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Network.Visibility = Visibility.Visible;
             PageScroll.ChangeView(null, 0, null, true);
             if (adb.Device == null && previous != display?.DeviceId) await RenderAsync();
+            if (adb.Device != null) await DetectCompanionAsync();
         }
         else Network.Visibility = Visibility.Collapsed;
     });
@@ -120,7 +129,20 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ReadProgress.Visibility = Visibility.Visible;
         ReadProgress.IsActive = true;
         PageScroll.IsEnabled = Section.IsEnabled = Reconnect.IsEnabled = ConnectionButton.IsEnabled = SavePreset.IsEnabled = false;
-        try { await action(); }
+        try
+        {
+            if (connectionCheck is { IsCompleted: false } pending)
+            {
+                checkCancellation?.Cancel();
+                await pending;
+            }
+            if (connectionChanged)
+            {
+                connectionChanged = false;
+                await RenderAsync();
+            }
+            await action();
+        }
         catch (Exception ex) when (!lifetime.IsCancellationRequested)
         { Notice.Text = ex.Message; }
         catch (Exception) when (lifetime.IsCancellationRequested) { }
@@ -132,7 +154,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 ReadProgress.IsActive = false;
                 ReadProgress.Visibility = Visibility.Collapsed;
                 PageScroll.IsEnabled = Section.IsEnabled = Reconnect.IsEnabled = ConnectionButton.IsEnabled = true;
-                SavePreset.IsEnabled = adb.Device != null || display != null;
+                SavePreset.IsEnabled = !WaitingToReconnect && (adb.Device != null || display != null);
             }
         }
     }
@@ -161,6 +183,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async void Connect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
+        StopConnectionMonitoring();
         deviceKey = null;
         selectedPreset = null;
         if (ReferenceEquals(sender, Reconnect) && lastAddress != null) Address.Text = lastAddress;
@@ -176,6 +199,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
         lastAddress = adb.Device!;
         JsonFiles.Write(MonitorAdb.AddressFile, lastAddress);
+        CompanionStatus.Text = "尚未检测";
+        StartConnectionMonitoring();
         ShowDevice();
         Network.Visibility = Visibility.Collapsed;
         await RenderAsync();
@@ -183,10 +208,12 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async void Disconnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
+        StopConnectionMonitoring();
         adb.Dispose();
         wirelessModel = null;
         ShowDevice();
         deviceKey = null;
+        selectedPreset = null;
         DisconnectButton.Visibility = Visibility.Collapsed;
         await RenderAsync();
         Notice.Text = "已断开无线调试连接。";
@@ -315,6 +342,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ToolsList.Children.Clear();
         SectionTitle.Text = Section.SelectedItem as string ?? "画质";
         Notice.Text = "正在读取…";
+        if (WaitingToReconnect)
+        {
+            Notice.Text = "正在重连上次的显示器。若屏上已关闭 ADB 调试，请重新开启。";
+            return;
+        }
         if (Section.SelectedIndex == 6)
         {
             await RenderPresetsAsync();
@@ -397,11 +429,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         try { capabilities = await MonitorCompanion.ReadAsync(adb, Token); }
         catch (FileNotFoundException)
         {
-            ToolsList.Children.Add(ActionButton("安装显示器直调组件", async () =>
-            {
-                await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
-                await RenderAsync();
-            }));
+            ToolsList.Children.Add(ActionButton("安装显示器直调组件", InstallAndCheckCompanionAsync));
             return;
         }
         catch (Exception ex) when (ex is IOException or TimeoutException)
@@ -519,6 +547,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     public void Dispose()
     {
+        StopConnectionMonitoring();
         lifetime.Cancel();
         openDialog?.Hide();
         adb.Dispose();
