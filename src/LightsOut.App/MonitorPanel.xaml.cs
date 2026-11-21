@@ -376,7 +376,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     foreach (var field in PictureSettings.ColorGain)
                         if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
                 }
-                Group("细节与运动", "picture_contrast", "picture_brightness", "picture_sharpness", "tv_picture_advance_video_mjc_effect");
+                Group("细节与运动", "picture_contrast", "picture_brightness", "picture_sharpness", "picture_dynamic_definition", "tv_picture_advance_video_mjc_effect");
+                if (values.ContainsKey("tv_picture_advance_video_mjc_effect"))
+                    ToolsList.Children.Add(Label("运动补偿只在电影、游戏等非标准模式生效，需关闭 FreeSync 与 320 Hz。"));
+                ToolsList.Children.Add(ActionButton("恢复当前模式默认值", ResetPictureAsync));
                 await FirmwareReadingsAsync();
             }
             else
@@ -434,6 +437,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             4 => "关闭后电视会向灯控下发熄灯动作。",
             _ => "亮度挡位 1 最暗，15 最亮。"
         }));
+    }
+
+    private async Task ResetPictureAsync()
+    {
+        await PictureSettings.ResetModeAsync(adb, Token);
+        Notice.Text = "已恢复当前画面模式的默认值。";
+        await Task.Delay(1500, Token);
+        await RenderAsync();
     }
 
     private async Task FirmwareReadingsAsync()

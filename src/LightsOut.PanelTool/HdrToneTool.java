@@ -38,28 +38,28 @@ public final class HdrToneTool {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-hdr.txt";
         try {
             if (args.length < 2) {
-                write(output, "error=usage");
+                PanelIo.finish(output, "error=usage");
                 return;
             }
             load();
             int before = config();
             if ("read".equals(args[0])) {
-                write(output, "config=" + before + " attr=" + attribute());
+                PanelIo.finish(output, "config=" + before + " attr=" + attribute());
                 return;
             }
             if (!"set".equals(args[0])) {
-                write(output, "error=unknown_command");
+                PanelIo.finish(output, "error=unknown_command");
                 return;
             }
             int target = Integer.parseInt(args[1]);
             if (target < 0 || target > 5) {
-                write(output, "error=range");
+                PanelIo.finish(output, "error=range");
                 return;
             }
             if (before != target) {
                 int status = configSet(target);
                 if (status != 0) {
-                    write(output, "error=config_rejected_" + status + " config=" + before + " attr=" + attribute());
+                    PanelIo.finish(output, "error=config_rejected_" + status + " config=" + before + " attr=" + attribute());
                     return;
                 }
             }
@@ -69,12 +69,12 @@ public final class HdrToneTool {
             if (now != target) {
                 // Never leave the configuration and the attribute on different values.
                 configSet(before);
-                write(output, "error=config_unconfirmed config=" + now + " attr=" + nowAttribute);
+                PanelIo.finish(output, "error=config_unconfirmed config=" + now + " attr=" + nowAttribute);
                 return;
             }
-            write(output, "config=" + now + " attr=" + nowAttribute + " attrStatus=" + attrStatus);
+            PanelIo.finish(output, "config=" + now + " attr=" + nowAttribute + " attrStatus=" + attrStatus);
         } catch (Throwable failure) {
-            write(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + describe(failure));
         }
     }
 

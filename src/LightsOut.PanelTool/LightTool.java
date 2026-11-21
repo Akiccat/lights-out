@@ -37,14 +37,14 @@ public final class LightTool {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-light.txt";
         try {
             if (args.length < 2) {
-                write(output, "error=usage");
+                PanelIo.finish(output, "error=usage");
                 return;
             }
             int[] pair = resolve(args);
             int result = setLed(pair[0], pair[1]);
-            write(output, "mode=" + pair[0] + " color=" + pair[1] + " result=" + result);
+            PanelIo.finish(output, "mode=" + pair[0] + " color=" + pair[1] + " result=" + result);
         } catch (Throwable failure) {
-            write(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + describe(failure));
         }
     }
 

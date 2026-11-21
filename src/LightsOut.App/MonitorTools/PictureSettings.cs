@@ -4,6 +4,18 @@ namespace LightsOut.App.MonitorTools;
 
 internal sealed record PictureControl(string Label, string Key, int Min, int Max, (int Value, string Label)[]? Choices = null, bool RequireObserver = false, bool AllowFirstSelection = false)
 {
+    /// <summary>The MediaTek key that actually moves the panel, when the stored setting alone does not.</summary>
+    internal string? Native { get; init; }
+
+    /// <summary>Some switches are written with their own update flag; the menu uses 3 for most.</summary>
+    internal int NativeUpdate { get; init; } = 3;
+
+    /// <summary>Further stored keys the television keeps in step with this value.</summary>
+    internal string[] Mirror { get; init; } = [];
+
+    /// <summary>The ambient light switch takes effect through its observer, so it is not refreshed.</summary>
+    internal bool Refresh { get; init; } = true;
+
     internal bool Accepts(int value) => Choices != null ? Choices.Any(c => c.Value == value) : value >= Min && value <= Max;
 }
 
@@ -13,26 +25,29 @@ internal static class PictureSettings
     internal const int CustomTemperature = 0;
     internal const string Backlight = "picture_backlight";
     private const string BacklightJni = "g_disp__disp_back_light";
+    internal const string Memc = "tv_picture_advance_video_mjc_effect";
     internal static readonly PictureControl HdrTone = new("HDR 色调映射", "settings_display_hdr_color_tone", 0, 3,
         [(0, "HGiG"), (1, "层次"), (2, "动态"), (3, "明亮")]);
-    // These two have no settings listener: only the native key moves the panel.
+    // The settings below have no listener that reaches the panel, so each one also needs its
+    // native key. Reading them back from the stored value would only compare it with itself.
     internal static readonly PictureControl Response = new("灰阶响应时间", "picture_response_time", 1, 3,
-        [(1, "普通"), (2, "快速"), (3, "高速")]);
+        [(1, "普通"), (2, "快速"), (3, "高速")]) { Native = "g_video__vid_od_response_time" };
     internal static readonly PictureControl Gamut = new("色域", "tv_picture_advanced_video_color_space", 0, 7,
-        [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")]);
-    private static readonly Dictionary<string, string> NativeKeys = new(StringComparer.Ordinal)
-    {
-        [Response.Key] = "g_video__vid_od_response_time",
-        [Gamut.Key] = "g_video__vid_gamut_mapping_mode"
-    };
+        [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")])
+    { Native = "g_video__vid_gamut_mapping_mode", Mirror = ["tv_picture_video_color_space"] };
     public static readonly PictureControl[] Picture =
     [
         new("画面模式", "picture_mode", 0, 0, [(14,"标准"), (10,"游戏"), (9,"电影")]),
-        new("背光", "picture_backlight", 0, 100, RequireObserver: true),
-        new("环境光感应", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true),
-        new("分区控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
-        new("色温", "picture_color_temperature", 0, 6, [(2,"标准"),(1,"冷"),(3,"暖"),(6,"原色"),(CustomTemperature,"自定义")], true),
-        new("运动补偿", "tv_picture_advance_video_mjc_effect", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
+        new("背光", "picture_backlight", 0, 100, RequireObserver: true) { Native = BacklightJni },
+        new("环境光感应", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true)
+            { Native = "g_video__light_sensor_switch", NativeUpdate = 1, Refresh = false },
+        new("分区控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true)
+            { Native = "g_video__vid_local_dimming", Mirror = ["picture_local_dimming"] },
+        new("色温", "picture_color_temperature", 0, 6, [(2,"标准"),(1,"冷"),(3,"暖"),(6,"原色"),(CustomTemperature,"自定义")], true)
+            { Native = "g_video__clr_temp" },
+        new("运动补偿", Memc, 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
+        new("动态清晰度", "picture_dynamic_definition", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")])
+            { Native = "g_video__vid_insert_black" },
         new("黑色级别", "picture_brightness", 0, 100), new("对比度", "picture_contrast", 0, 100),
         new("饱和度", "picture_saturation", 0, 100), new("色调", "picture_hue", 0, 100),
         new("锐度", "picture_sharpness", 0, 100)
@@ -53,6 +68,9 @@ internal static class PictureSettings
         new("秒表", "monitor_menu_stopwatch", 0, 0, [(0,"关闭"),(1,"开启")]),
         new("定时器", "monitor_menu_timer", 0, 0, [(0,"关闭"),(60,"1 分钟"),(300,"5 分钟"),(1800,"30 分钟"),(3600,"60 分钟")])
     ];
+
+    // Game scenes write motion compensation to a different register than the film and standard ones.
+    private static readonly HashSet<int> GameModes = [4, 10, 13, 15, 16, 19, 25, 26, 27, 28, 29, 64, 65, 66, 67, 68];
 
     public static async Task<Dictionary<string, int>> ReadAsync(MonitorAdb adb, PictureControl[] fields, CancellationToken token)
     {
@@ -92,9 +110,10 @@ internal static class PictureSettings
         if (!control.Accepts(value)) throw new ArgumentOutOfRangeException(nameof(value));
         if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
         if (MonitorLight.IsLightKey(control.Key)) return await MonitorLight.WriteAsync(adb, control, value, token);
-        if (NativeKeys.TryGetValue(control.Key, out var native)) return await WriteNativeAsync(adb, control, native, value, token);
-        if (ColorGain.Any(field => field.Key == control.Key)) return await WriteColorGainsAsync(adb, control, value, token);
+        if (control.Key == Memc) return await WriteMemcAsync(adb, value, token);
         if (control.Key == Backlight) return await WriteBacklightAsync(adb, control, value, token);
+        if (control.Native is { } native) return await WriteNativeAsync(adb, control, native, value, token);
+        if (ColorGain.Any(field => field.Key == control.Key)) return await WriteColorGainsAsync(adb, control, value, token);
         if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key) &&
             !(control.AllowFirstSelection && (await adb.ObservedSettingsAsync(token)).Contains(control.Key)))
             throw new IOException("当前固件没有返回这项设置，请从屏上菜单调节。");
@@ -109,19 +128,63 @@ internal static class PictureSettings
     /// </summary>
     private static async Task<int> WriteNativeAsync(MonitorAdb adb, PictureControl control, string native, int value, CancellationToken token)
     {
-        var result = await MonitorTool.RunAsync(adb, "PictureTool",
-            ["set", native, value.ToString(CultureInfo.InvariantCulture)], token);
+        var arguments = new List<string> { "set", native, value.ToString(CultureInfo.InvariantCulture) };
+        if (control.NativeUpdate != 3) arguments.Add(control.NativeUpdate.ToString(CultureInfo.InvariantCulture));
+        var result = await MonitorTool.RunAsync(adb, "PictureTool", [.. arguments], token);
         if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受这项设置：" + error);
         int applied = MonitorTool.Value(result, "applied");
-        if (applied != value) throw new IOException("电视未确认这项设置。");
+        // A handful of native keys block on readback, so an accepted write without a confirmed
+        // value still counts; a confirmed value that differs is a refusal.
+        int status = MonitorTool.Value(result, "status");
+        if (applied >= 0 && applied != value) throw new IOException($"电视把这项设置改成了 {applied}。");
+        if (applied < 0 && status != 0) throw new IOException("电视没有接受这项设置。");
 
         List<string> put = ["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)];
-        if (control.Key == Gamut.Key)
-            put.AddRange(["&&", "settings", "put", "global", "tv_picture_video_color_space",
-                value.ToString(CultureInfo.InvariantCulture)]);
+        foreach (var mirror in control.Mirror)
+            put.AddRange(["&&", "settings", "put", "global", mirror, value.ToString(CultureInfo.InvariantCulture)]);
         await adb.ShellAsync([.. put], token);
-        await adb.ShellAsync(["am", "broadcast", "-a", "com.xiaomi.mitv.action.PIC_MODE_CHANGED", "--ei", "picmode", "7"], token);
+        if (control.Refresh) await RefreshPictureAsync(adb, token);
         return applied;
+    }
+
+    /// <summary>
+    /// Motion compensation lives in two registers: the game scenes use their own switch and
+    /// remember the value separately, so both the register and the stored keys follow the scene.
+    /// </summary>
+    private static async Task<int> WriteMemcAsync(MonitorAdb adb, int value, CancellationToken token)
+    {
+        var current = await adb.ShellAsync(["settings", "get", "global", "picture_mode"], token);
+        bool game = int.TryParse(current.Trim(), CultureInfo.InvariantCulture, out var mode) && GameModes.Contains(mode);
+        var result = await MonitorTool.RunAsync(adb, "PictureTool",
+            ["set", game ? "g_video__vid_game_mode_with_memc_switch" : "g_video__vid_mjc_effect",
+                value.ToString(CultureInfo.InvariantCulture)], token);
+        if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受运动补偿：" + error);
+        int applied = MonitorTool.Value(result, "applied");
+        int status = MonitorTool.Value(result, "status");
+        if (applied >= 0 && applied != value) throw new IOException($"电视把运动补偿改成了 {applied}。");
+        if (applied < 0 && status != 0) throw new IOException("电视没有接受运动补偿。");
+
+        var text = value.ToString(CultureInfo.InvariantCulture);
+        List<string> put = ["settings", "put", "global", Memc, text];
+        if (game)
+            put.AddRange(["&&", "settings", "put", "global", "tv_picture_game_mode_with_memc_switch", text,
+                "&&", "settings", "put", "global", "tv_picture_advanced_settings_game_mode_with_memc", text]);
+        put.AddRange(["&&", "settings", "put", "global", "com.xiaomi.mitv.settings.SAVE_MEMC_VALUE", text]);
+        await adb.ShellAsync([.. put], token);
+        await RefreshPictureAsync(adb, token);
+        return applied;
+    }
+
+    /// <summary>Asks the picture engine to pick the stored values up, the way the menu does.</summary>
+    internal static Task RefreshPictureAsync(MonitorAdb adb, CancellationToken token) =>
+        adb.ShellAsync(["am", "broadcast", "-a", "com.xiaomi.mitv.action.PIC_MODE_CHANGED", "--ei", "picmode", "7"], token);
+
+    /// <summary>Restores the defaults of the current picture mode.</summary>
+    internal static async Task ResetModeAsync(MonitorAdb adb, CancellationToken token)
+    {
+        var result = await MonitorTool.RunAsync(adb, "PictureTool", ["reset"], token);
+        if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受恢复默认：" + error);
+        await RefreshPictureAsync(adb, token);
     }
 
     /// <summary>

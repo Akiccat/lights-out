@@ -28,21 +28,21 @@ public final class SoundTool {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-sound.txt";
         try {
             if (args.length < 2) {
-                write(output, "error=usage");
+                PanelIo.finish(output, "error=usage");
                 return;
             }
             if ("get".equals(args[0])) {
                 load();
-                write(output, summary());
+                PanelIo.finish(output, summary());
                 return;
             }
             if (!"set".equals(args[0])) {
-                write(output, "error=unknown_command");
+                PanelIo.finish(output, "error=unknown_command");
                 return;
             }
             int device = Integer.parseInt(args[1]);
             if (device != SPEAKER && device != ARC && device != HEADPHONE && device != HDMI) {
-                write(output, "error=range");
+                PanelIo.finish(output, "error=range");
                 return;
             }
             load();
@@ -50,9 +50,9 @@ public final class SoundTool {
             String state = summary();
             int reported = field(state, "device");
             boolean confirmed = reported == device || (device == ARC && reported == HDMI) || (device == HDMI && reported == ARC);
-            write(output, state + " confirmed=" + (confirmed ? 1 : 0));
+            PanelIo.finish(output, state + " confirmed=" + (confirmed ? 1 : 0));
         } catch (Throwable failure) {
-            write(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + describe(failure));
         }
     }
 

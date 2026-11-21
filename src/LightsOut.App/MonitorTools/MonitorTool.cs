@@ -23,20 +23,27 @@ internal static class MonitorTool
     {
         await EnsureAsync(adb, token);
         var result = RemoteDirectory + "/" + entry + ".txt";
-        await adb.ShellAsync(["rm", "-f", result], token);
-        List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory, entry];
-        parts.AddRange(arguments);
-        parts.Add(result);
-        await adb.ShellAsync([TvService([.. parts])], token);
-        for (int attempt = 0; attempt < 12; attempt++)
+        // The vendor picture service is single-client: a call that lands while the previous
+        // process is still being reaped returns nothing. Retrying after a pause is what makes
+        // consecutive writes land instead of reporting a false failure.
+        for (int round = 0; round < 3; round++)
         {
-            string text;
-            try { text = (await adb.ShellAsync(["cat", result], token)).Trim(); }
-            catch (IOException) { text = ""; }
-            if (text.Length > 0) return Parse(text);
-            await Task.Delay(200, token);
+            if (round > 0) await Task.Delay(TimeSpan.FromSeconds(6), token);
+            await adb.ShellAsync(["rm", "-f", result], token);
+            List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory, entry];
+            parts.AddRange(arguments);
+            parts.Add(result);
+            await adb.ShellAsync([TvService([.. parts])], token);
+            for (int attempt = 0; attempt < 24; attempt++)
+            {
+                string text;
+                try { text = (await adb.ShellAsync(["cat", result], token)).Trim(); }
+                catch (IOException) { text = ""; }
+                if (text.Length > 0) return Parse(text);
+                await Task.Delay(250, token);
+            }
         }
-        throw new IOException("电视没有返回结果，请重试。");
+        throw new IOException("电视的画质接口暂时没有响应，请重启电视后再试。");
     }
 
     internal static int Value(Dictionary<string, string> result, string key, int fallback = -1) =>

@@ -40,58 +40,75 @@ public final class PictureTool {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-picture.txt";
         try {
             if (args.length < 2) {
-                write(output, "error=usage");
+                PanelIo.finish(output, "error=usage");
                 return;
             }
-            load();
             if ("get".equals(args[0])) {
-                write(output, "value=" + configGet.invoke(null, -1, args[1]));
+                loadConfig();
+                String value = readBack(args[1]);
+                PanelIo.finish(output, "?".equals(value) ? "error=timeout" : "value=" + value);
                 return;
             }
             if ("set".equals(args[0])) {
+                loadConfig();
                 int value = number(args, 2, -1);
-                int status = (Integer) configSet.invoke(null, -1, args[1], value, 3);
-                String applied;
-                try { applied = String.valueOf(configGet.invoke(null, -1, args[1])); }
-                catch (Throwable unreadable) { applied = "?"; }
-                write(output, "applied=" + applied + " status=" + status);
+                // Some switches are written with their own update flag; the menu uses 3 for most
+                // values and 1 for the ambient light switch.
+                int update = args.length >= 5 ? number(args, 3, 3) : 3;
+                int status = (Integer) configSet.invoke(null, -1, args[1], value, update);
+                PanelIo.finish(output, "applied=" + readBack(args[1]) + " status=" + status);
+                return;
+            }
+            if ("reset".equals(args[0])) {
+                loadConfig();
+                int status = (Integer) configSet.invoke(null, -1, "g_fusion_picture__pic_reset_def_bypicmode", 0, 3);
+                PanelIo.finish(output, "status=" + status);
                 return;
             }
             if ("colorGains".equals(args[0])) {
+                loadFactory();
                 int red = number(args, 1, 1024), green = number(args, 2, 1024), blue = number(args, 3, 1024);
                 Object data = colorData.newInstance(clamp(red, 524, 1524), clamp(green, 524, 1524), clamp(blue, 524, 1524),
                         1024, 1024, 1024);
                 int status = (Integer) writeGains.invoke(display, userTemperature, data, 0);
-                write(output, "status=" + status + " red=" + red + " green=" + green + " blue=" + blue);
+                PanelIo.finish(output, "status=" + status + " red=" + red + " green=" + green + " blue=" + blue);
                 return;
             }
             if ("ramp".equals(args[0])) {
+                loadConfig();
                 String key = args[1];
                 int from = number(args, 2, 0), target = number(args, 3, from);
                 int step = Math.max(1, number(args, 4, 1));
                 int pause = clamp(number(args, 5, 0), 0, 1000);
                 int applied = ramp(key, from, target, step, pause);
-                write(output, "applied=" + applied + " target=" + target);
+                PanelIo.finish(output, "applied=" + applied + " target=" + target);
                 return;
             }
-            write(output, "error=unknown_command");
+            PanelIo.finish(output, "error=unknown_command");
         } catch (Throwable failure) {
-            write(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + describe(failure));
         }
     }
 
-    private static void load() throws Exception {
-        Constructor<?> constructor = Class.forName("dalvik.system.PathClassLoader")
-                .getConstructor(String.class, String.class, ClassLoader.class);
-        ClassLoader loader = (ClassLoader) constructor.newInstance(
-                CONFIG_JAR + ":" + CONFIG_APK, NATIVE_LIBS, ClassLoader.getSystemClassLoader());
-
+    /// <summary>
+    /// The config bridge is all that a read or a single-key write needs. Keeping it separate
+    /// from the factory bridge matters: building the factory client installs a handler and a
+    /// content observer, which can stall in this bare process and used to take the reads down
+    /// with it.
+    /// </summary>
+    private static void loadConfig() throws Exception {
+        if (configGet != null) return;
+        ClassLoader loader = vendorLoader();
         Class<?> nativeClass = loader.loadClass("com.mediatek.twoworlds.tv.TVNative");
         configGet = nativeClass.getDeclaredMethod("getConfigValue_native", int.class, String.class);
         configGet.setAccessible(true);
         configSet = nativeClass.getDeclaredMethod("setConfigValue_native", int.class, String.class, int.class, int.class);
         configSet.setAccessible(true);
+    }
 
+    private static void loadFactory() throws Exception {
+        if (writeGains != null) return;
+        ClassLoader loader = vendorLoader();
         Class<?> displayClass = loader.loadClass("com.mediatek.twoworlds.factory.MtkTvFApiDisplay");
         display = displayClass.getMethod("getInstance").invoke(null);
         Class<?> temperatureClass = loader.loadClass(
@@ -102,8 +119,31 @@ public final class PictureTool {
         writeGains = displayClass.getMethod("setWbGainOffsetEx", temperatureClass, dataClass, int.class);
     }
 
-    private static int ramp(String key, int from, int target, int stepSize, int stepMillis) throws Exception {
-        int value = from;
+    private static ClassLoader vendorLoader() throws Exception {
+        Constructor<?> constructor = Class.forName("dalvik.system.PathClassLoader")
+                .getConstructor(String.class, String.class, ClassLoader.class);
+        return (ClassLoader) constructor.newInstance(
+                CONFIG_JAR + ":" + CONFIG_APK, NATIVE_LIBS, ClassLoader.getSystemClassLoader());
+    }
+
+    /// <summary>
+    /// The vendor getter blocks forever for a few keys on this firmware, so the call runs on a
+    /// daemon thread and the main path gives up after a moment. A blocked read must not take the
+    /// whole command down with it.
+    /// </summary>
+    private static String readBack(String key) {
+        final String[] holder = new String[1];
+        Thread reader = new Thread(() -> {
+            try { holder[0] = String.valueOf(configGet.invoke(null, -1, key)); }
+            catch (Throwable unreadable) { holder[0] = "?"; }
+        });
+        reader.setDaemon(true);
+        reader.start();
+        try { reader.join(2500); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        return holder[0] == null ? "?" : holder[0];
+    }
+
+    private static int ramp(String key, int from, int target, int stepSize, int stepMillis) throws Exception {        int value = from;
         int step = target >= from ? stepSize : -stepSize;
         while (true) {
             configSet.invoke(null, -1, key, value, 3);
