@@ -18,6 +18,19 @@ internal sealed class MonitorAdb : IDisposable
     private Process? server;
     private ChildProcessJob? job;
     private int port;
+    private HashSet<string>? observed;
+    public void InvalidateCapabilities() => observed = null;
+
+    public async Task<HashSet<string>> ObservedSettingsAsync(CancellationToken token)
+    {
+        if (observed != null) return observed;
+        var response = await ShellAsync(["dumpsys", "content", "|", "grep", "-oE",
+            "'settings/global/[a-zA-Z0-9_]+'", "|", "sort", "-u"], token);
+        const string prefix = "settings/global/";
+        return observed = response.Split('\n', StringSplitOptions.TrimEntries)
+            .Where(s => s.StartsWith(prefix, StringComparison.Ordinal)).Select(s => s[prefix.Length..]).ToHashSet();
+    }
+
     public string? Device { get; private set; }
     public static bool Installed => File.Exists(Adb);
     public static string AddressFile => Path.Combine(Root, "address.json");
@@ -134,6 +147,7 @@ internal sealed class MonitorAdb : IDisposable
     public async Task<string> ConnectAsync(string address, CancellationToken token)
     {
         var target = Address(address, 5555);
+        InvalidateCapabilities();
         Device = null;
         await EnsureServerAsync(token);
         var reply = await RunAsync(["connect", target], token);
@@ -170,6 +184,7 @@ internal sealed class MonitorAdb : IDisposable
 
     public void Dispose()
     {
+        InvalidateCapabilities();
         Device = null;
         // Also clean up if assignment to the job failed.
         try { if (server is { HasExited: false }) server.Kill(); }

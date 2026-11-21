@@ -53,9 +53,7 @@ public sealed partial class MonitorPanel
                 await adb.ShellAsync(["cmd","media_session","volume","--stream","3","--set",v.ToString()], Token);
                 await RenderAsync();
             });
-        ToolsList.Children.Add(ActionButton("选择声音输出设备", () =>
-            NavigateAsync(["声音","音频","声音设置"], ["声音输出","音频输出","输出设备","声音输出设备"])));
-        MenuButtons();
+
     }
 
     private void ConfirmButton(string label, string explanation, Func<Task> action)
@@ -122,7 +120,6 @@ public sealed partial class MonitorPanel
             await adb.ShellAsync(["am","start","-a","android.settings.SETTINGS"], Token);
             await Task.Delay(350, Token); await ShowMenuAsync();
         }));
-        MenuButtons();
         Heading("维护");
         ToolsList.Children.Add(ActionButton("选择 APK 并安装", async () =>
         {
@@ -150,7 +147,7 @@ public sealed partial class MonitorPanel
         var editor = new Expander { Header = "手动画质预设", HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch };
         var container = new StackPanel { Spacing = 6 };
-        container.Children.Add(Label("保存本页可直接调节的画质参数。"));
+        container.Children.Add(Label("保存画面模式、背光及基础画质参数。"));
         var name = new TextBox { PlaceholderText = "新预设名称", MaxLength = 50 };
         container.Children.Add(name);
         container.Children.Add(ActionButton("保存当前值", async () =>

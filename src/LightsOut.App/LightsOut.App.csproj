@@ -16,12 +16,18 @@
     <None Include="..\..\assets\Eclipse.png" Link="Assets\Eclipse.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\assets\CrtChassis.png;..\..\assets\CrtPhosphor.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\assets\LightsOut.ico" Link="Assets\LightsOut.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <None Include="..\..\artifacts\monitor\LightsOut.Monitor.apk" Link="Assets\LightsOut.Monitor.apk" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Update="size-presets.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.6.5" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.6.5" />
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.4654" />
     <ProjectReference Include="..\LightsOut.Windows\LightsOut.Windows.csproj" />
   </ItemGroup>
+  <Target Name="BuildMonitorCompanion" BeforeTargets="PrepareForBuild"
+          Inputs="$(MSBuildProjectDirectory)\..\LightsOut.Monitor\PanelControl.java;$(MSBuildProjectDirectory)\..\LightsOut.Monitor\PanelProvider.java;$(MSBuildProjectDirectory)\..\LightsOut.Monitor\AndroidManifest.xml;$(MSBuildProjectDirectory)\..\..\scripts\build-monitor.ps1"
+          Outputs="$(MSBuildProjectDirectory)\..\..\artifacts\monitor\LightsOut.Monitor.apk">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\build-monitor.ps1&quot;" />
+  </Target>
   <Target Name="PublishWinUIResources" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
       <_WinUIPublishAsset Include="$(TargetDir)$(ProjectPriFileName);$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)MonitorPanel.xbf" />

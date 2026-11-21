@@ -1,4 +1,5 @@
-using System.Globalization;
+using Microsoft.UI.Xaml.Input;
+using Windows.System;
 using LightsOut.App.MonitorTools;
 using LightsOut.Core;
 using LightsOut.Windows;
@@ -106,7 +107,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     });
 
     private async void Section_Changed(object sender, SelectionChangedEventArgs e) => await WorkAsync(RenderAsync);
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await WorkAsync(RenderAsync);
+    private async void Refresh_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    {
+        adb.InvalidateCapabilities();
+        await RenderAsync();
+    });
 
     private static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center,
         TextWrapping = TextWrapping.Wrap };
@@ -145,21 +150,35 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         if (index > 0) ToolsList.Children.Add(grid);
     }
 
-    private void Range(string title, int min, int max, int current, Func<int, Task> apply)
+    private void Range(string title, int min, int max, int current, Func<int, Task> apply, int step = 1)
     {
         var label = Label($"{title}  {current}");
-        var slider = new Slider { Minimum = min, Maximum = max, Value = current, StepFrequency = 1,
+        var slider = new Slider { Minimum = min, Maximum = max, Value = current, StepFrequency = step,
             VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(slider, title);
         slider.ValueChanged += (_, e) => label.Text = $"{title}  {e.NewValue:0}";
-        var grid = new Grid { ColumnSpacing = 8 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition());
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        grid.Children.Add(slider);
-        var applyButton = ActionButton("应用", () => apply((int)Math.Round(slider.Value)));
-        AutomationProperties.SetName(applyButton, "应用" + title);
-        Grid.SetColumn(applyButton, 1); grid.Children.Add(applyButton);
-        ToolsList.Children.Add(label); ToolsList.Children.Add(grid);
+        int committed = current;
+        async Task CommitAsync()
+        {
+            int target = (int)Math.Round(slider.Value);
+            if (working || target == committed || !slider.IsLoaded) return;
+            await WorkAsync(async () =>
+            {
+                try { await apply(target); committed = target; Record($"{title} · {target}"); }
+                catch { if (!Token.IsCancellationRequested) await RenderAsync(); throw; }
+            });
+        }
+        // A Slider handles pointer release on its thumb before the routed event reaches us.
+        slider.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, _) =>
+            DispatcherQueue.TryEnqueue(async () => await CommitAsync())), true);
+        slider.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(async (_, e) =>
+        {
+            if (e.Key is VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down
+                or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown)
+                await CommitAsync();
+        }), true);
+        ToolsList.Children.Add(label);
+        ToolsList.Children.Add(slider);
     }
 
     private async Task RenderAsync()
@@ -184,7 +203,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                         });
                     }
                     Notice.Text = ToolsList.Children.Count > 0 ? "通过显示线调节当前目标屏。" :
-                        "当前连接未返回 DDC/CI 亮度或对比度。连接无线调试后可使用屏上菜单。";
+                        "当前连接未返回 DDC/CI 亮度或对比度。连接无线调试后可读取显示器设置。";
                 }
                 catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { Notice.Text = ex.Message; }
             }
@@ -200,46 +219,111 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Dictionary<string,int> values;
             try { values = await PictureSettings.ReadAsync(adb, fields, Token); }
             catch (IOException ex) { values = []; Notice.Text = ex.Message; }
+            var watched = page == 1 ? await adb.ObservedSettingsAsync(Token) : null;
             foreach (var field in fields)
+            {
                 if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
+                else if (field.AllowFirstSelection && watched!.Contains(field.Key)) Setting(field, null);
+            }
             if (page == 0)
             {
+                if (values.TryGetValue("picture_color_temperature", out var temperature) && temperature == 3)
+                {
+                    var gains = await PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, Token);
+                    foreach (var field in PictureSettings.ColorGain)
+                        if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
+                }
                 try { await AddPicturePresetsAsync(values); }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
                 { Notice.Text = $"手动预设读取失败。{ex.Message}"; }
+                await CompanionSectionAsync(false);
             }
+            else ToolsList.Children.Add(Label("当前可直接设置的游戏辅助已列出。320 Hz 和 FreeSync 暂无已确认的直调接口。"));
         }
-        if (page is 0 or 1 or 2)
-        {
-            Heading("在显示器菜单中调节");
-            var entries = page switch { 0 => DisplayMenu.Picture, 1 => DisplayMenu.Games, _ => DisplayMenu.Lights };
-            string[] group = page switch { 0 => ["画面设置","图像设置","画面","图像"], 1 => ["游戏设置","游戏辅助","游戏模式","游戏"], _ => ["屏幕灯","氛围灯","灯光设置","炫彩灯"] };
-            Buttons(entries.Where(s => s.Label != "恢复画面默认值").Select(s => (s.Label, (Func<Task>)(() => NavigateAsync(group, s.Names)))), 3);
-            if (page == 0) ConfirmButton("恢复画面默认值", "显示器的当前画面模式将恢复出厂参数。", () => NavigateAsync(group, ["恢复默认", "恢复默认值", "恢复默认设置"]));
-            MenuButtons();
-        }
+        else if (page == 2) await CompanionSectionAsync(true);
         else if (page == 3) await SourcesAsync();
         else if (page == 4) { Heading("显示器遥控器"); Remote(); }
         else if (page == 5) await DeviceToolsAsync();
     }
 
-    private void Setting(PictureControl field, int current)
+    private async Task CompanionSectionAsync(bool lighting)
+    {
+        Dictionary<string,int> capabilities;
+        try { capabilities = await MonitorCompanion.ReadAsync(adb, Token); }
+        catch (FileNotFoundException)
+        {
+            ToolsList.Children.Add(ActionButton("安装显示器直调组件", async () =>
+            {
+                await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
+                await RenderAsync();
+            }));
+            return;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            ToolsList.Children.Add(Label(ex.Message));
+            return;
+        }
+
+        if (!lighting)
+        {
+            var status = new List<string>();
+            if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
+            if (capabilities.TryGetValue("hdr", out int hdr)) status.Add($"HDR 色调映射 · 档位 {hdr}");
+            if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");
+            if (status.Count > 0)
+            {
+                Heading("固件读数");
+                ToolsList.Children.Add(Label(string.Join("　", status)));
+            }
+            return;
+        }
+
+        var fields = new[] { MonitorCompanion.Mode, MonitorCompanion.Brightness, MonitorCompanion.Temperature, MonitorCompanion.Color };
+        var settings = await PictureSettings.ReadAsync(adb, fields, Token);
+        if (!settings.TryGetValue(MonitorCompanion.Mode.Key, out int mode) || !MonitorCompanion.Mode.Accepts(mode))
+        { Notice.Text = "当前固件没有返回屏幕灯模式。"; return; }
+        bool writable = capabilities.GetValueOrDefault("pm2Light") == 1;
+        foreach (var field in fields)
+        {
+            if (!settings.TryGetValue(field.Key, out int value) || !field.Accepts(value)) continue;
+            if (field == MonitorCompanion.Temperature && mode != 0 || field == MonitorCompanion.Color && mode != 2 ||
+                field == MonitorCompanion.Brightness && mode is not (0 or 2)) continue;
+            if (writable)
+                Setting(field, value, async v =>
+                {
+                    var actual = await MonitorCompanion.SetLampAsync(adb, field, v, Token);
+                    await RenderAsync();
+                    Notice.Text = $"已提交灯光设置 · {field.Label} {ChoiceLabel(field, actual)}";
+                });
+            else ToolsList.Children.Add(Label($"{field.Label}　{ChoiceLabel(field, value)}"));
+        }
+        if (!writable) Notice.Text = "已读到屏幕灯设置。当前固件未向控制组件提供灯光控制连接。";
+    }
+
+    private static string ChoiceLabel(PictureControl field, int value) =>
+        field.Choices?.FirstOrDefault(c => c.Value == value).Label ?? value.ToString();
+
+    private void Setting(PictureControl field, int? current, Func<int, Task>? write = null)
     {
         async Task Apply(int value)
         {
+            if (write != null) { await write(value); return; }
             var read = await PictureSettings.WriteAsync(adb, field, value, Token);
             await RenderAsync();
-            Notice.Text = $"{field.Label} · 设备设置回读 {field.Choices?.Where(c => c.Value == read).Select(c => c.Label).FirstOrDefault() ?? read.ToString()}";
+            Notice.Text = read == value ? $"{field.Label} · 设置回读 {ChoiceLabel(field, read)}" :
+                $"显示器没有接受所选值。{field.Label}仍为 {ChoiceLabel(field, read)}。";
         }
         if (field.Choices == null)
         {
-            if (field.Accepts(current)) Range(field.Label, field.Min, field.Max, current, Apply);
+            if (current is int value && field.Accepts(value)) Range(field.Label, field.Min, field.Max, value, Apply,
+                PictureSettings.ColorGain.Contains(field) ? 10 : 1);
             return;
         }
         var choice = new ComboBox { Header = field.Label, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var option in field.Choices) choice.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value });
         choice.SelectedItem = choice.Items.Cast<ComboBoxItem>().SingleOrDefault(x => (int)x.Tag == current);
-        choice.PlaceholderText = $"设备值 {current}";
+        choice.PlaceholderText = current.HasValue ? $"设备值 {current}" : "尚未设置";
         choice.SelectionChanged += async (_, _) =>
         {
             if (choice.SelectedItem is ComboBoxItem item)
@@ -247,20 +331,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         };
         ToolsList.Children.Add(choice);
     }
-
-    private async Task NavigateAsync(string[] groups, string[] names)
-    {
-        Notice.Text = "正在读取显示器自带菜单…";
-        bool found;
-        try { found = await DisplayMenu.NavigateAsync(adb, groups, names, Token); }
-        catch (IOException) { ToolsList.Children.Clear(); Remote(); throw; }
-        await ShowMenuAsync();
-        Notice.Text = found ? "已在显示器上选择该项。请选择屏上选项或用方向键调整。" :
-            "当前菜单中未找到该项。可使用下方方向键，在显示器上选择固件提供的选项。";
-    }
-
-    private void MenuButtons() => Buttons([
-        ("打开菜单", () => KeyAsync("MENU", true)), ("读取屏上选项", ShowMenuAsync), ("方向键", () => { ToolsList.Children.Clear(); Remote(); return Task.CompletedTask; })]);
 
     private async Task ShowMenuAsync()
     {
@@ -280,11 +350,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Notice.Text = "已读取当前菜单。";
     }
 
-    private async Task KeyAsync(string key, bool readMenu = false)
+    private async Task KeyAsync(string key)
     {
         await adb.ShellAsync(["input", "keyevent", "KEYCODE_" + key], Token);
-        if (readMenu) { await Task.Delay(300, Token); await ShowMenuAsync(); }
-        else Notice.Text = "已发送遥控按键。";
+        Notice.Text = "已发送遥控按键。";
     }
 
     private void Remote()
