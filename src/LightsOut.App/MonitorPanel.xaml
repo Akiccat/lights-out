@@ -27,31 +27,18 @@
                         <TextBlock x:Name="DeviceTitle" Text="当前显示器" FontSize="17" Foreground="#FFF9EA" TextTrimming="CharacterEllipsis"/>
                         <TextBlock x:Name="DeviceDetail" FontSize="12" Foreground="#D6E6D7" TextWrapping="Wrap"/>
                     </StackPanel>
-                    <StackPanel x:Name="ConnectionActions" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Button x:Name="Reconnect" Content="连接上次设备" Click="Connect_Click" Visibility="Collapsed"/>
-                        <Button x:Name="ConnectionButton" Click="ConnectionSettings_Click" AutomationProperties.Name="连接设置" ToolTipService.ToolTip="连接设置">
-                            <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE713;" FontSize="15"/><TextBlock x:Name="ConnectionLabel" Text="连接设置"/></StackPanel>
-                        </Button>
-                    </StackPanel>
+                    <Button x:Name="Reconnect" Grid.Column="2" Content="连接上次设备" Click="Connect_Click"
+                            VerticalAlignment="Center" Visibility="Collapsed"/>
                 </Grid>
             </Border>
-            <ListView x:Name="Section" SelectionMode="Single" SelectionChanged="Section_Changed" AutomationProperties.Name="显示器工具分类"
-                      ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Disabled"
-                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
-                <ListView.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="94" ItemHeight="38"/></ItemsPanelTemplate></ListView.ItemsPanel>
-                <ListView.ItemContainerStyle><Style TargetType="ListViewItem">
-                    <Setter Property="Padding" Value="6,3"/><Setter Property="MinWidth" Value="0"/>
-                    <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="CornerRadius" Value="7"/>
-                </Style></ListView.ItemContainerStyle>
-                <x:String>画质</x:String><x:String>游戏辅助</x:String><x:String>电视端组件</x:String><x:String>输入与声音</x:String>
-                <x:String>遥控器</x:String><x:String>设备维护</x:String><x:String>我的预设</x:String>
-            </ListView>
         </StackPanel>
         <ScrollViewer x:Name="PageScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel Padding="22,0,22,18" Spacing="12">
-                <Border x:Name="Network" Style="{StaticResource Card}" Visibility="Collapsed">
+            <Grid x:Name="SectionCards" Padding="22,0,22,18">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition x:Name="ComponentColumn" Width="0"/></Grid.ColumnDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                <Border x:Name="Network" Style="{StaticResource Card}" VerticalAlignment="Top">
                     <StackPanel Spacing="10">
-                        <TextBlock Text="连接设置" FontSize="17"/>
+                        <TextBlock Text="连接设置" FontSize="20"/>
                         <ComboBox x:Name="WiredDisplays" Header="显示线连接的屏幕" HorizontalAlignment="Stretch"
                                   SelectionChanged="WiredDisplayChanged"/>
                         <TextBlock Text="无线调试" Margin="0,4,0,-4"/>
@@ -77,7 +64,7 @@
                         </Expander>
                     </StackPanel>
                 </Border>
-                <Border Style="{StaticResource Card}">
+                <Border x:Name="SectionCard" Grid.Row="1" Style="{StaticResource Card}" VerticalAlignment="Top">
                     <StackPanel Spacing="9">
                         <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
@@ -87,7 +74,7 @@
                         <StackPanel x:Name="ToolsList" Spacing="6"/>
                     </StackPanel>
                 </Border>
-            </StackPanel>
+            </Grid>
         </ScrollViewer>
         <Border Grid.Row="2" Background="#F6EFD9" BorderBrush="#C5BCA4" BorderThickness="0,1,0,0" Padding="22,9">
             <Grid ColumnSpacing="9">

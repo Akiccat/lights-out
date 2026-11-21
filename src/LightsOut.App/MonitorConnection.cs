@@ -88,14 +88,12 @@ public sealed partial class MonitorPanel
         ShowDevice();
     }
 
-    private const int CompanionPage = 2;
-
     private async Task RenderCompanionPageAsync(bool? expectedInstalled = null)
     {
         ToolsList.Children.Add(Label("电视上的应用名为「Lights Out 显示器控制」。它为电脑端读取响应时间、HDR 色调映射和色域等画质参数。"));
         if (adb.Device == null)
         {
-            Notice.Text = WaitingToReconnect ? "等待无线连接恢复后即可检测组件。" : "请先在「连接设置」中连接电视的无线调试。";
+            Notice.Text = WaitingToReconnect ? "等待无线连接恢复后即可检测组件。" : "连接上方的无线调试后即可检测电视端组件。";
             return;
         }
 

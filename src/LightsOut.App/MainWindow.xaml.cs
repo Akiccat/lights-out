@@ -43,14 +43,10 @@ public sealed partial class MainWindow : Window
             work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
         Closed += (_, _) => { closed = true; monitorPage?.Dispose(); };
-        ConsoleRoot.SizeChanged += (_, e) =>
-        {
-            bool compact = e.NewSize.Width < 900;
-            RailColumn.Width = new GridLength(compact ? 96 : 158);
-            ScaleNavLabel.Orientation = MonitorNavLabel.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
-            ScaleNavLabel.Spacing = MonitorNavLabel.Spacing = compact ? 4 : 10;
-        };
-        WorkspaceNav.SelectedIndex = 0;
+        foreach (var (section, title) in MonitorPanel.Sections)
+            MonitorNav.MenuItems.Add(new NavigationViewItem { Content = title, Tag = section.ToString() });
+        ConsoleRoot.SizeChanged += (_, e) => WorkspaceNav.OpenPaneLength = e.NewSize.Width < 900 ? 152 : 176;
+        WorkspaceNav.SelectedItem = ScaleNav;
         Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 760);
         var loadIssue = LoadSettings();
         for (var i = 0; i < positions.Length; i++)
@@ -281,17 +277,38 @@ public sealed partial class MainWindow : Window
     {
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
     }
-    private void WorkspaceChanged(object sender, SelectionChangedEventArgs e)
+    private void SelectMonitorSection(MonitorSection section)
     {
-        if (ScaleWorkspace == null) return;
-        bool monitor = WorkspaceNav.SelectedIndex == 1;
-        if (monitor && monitorPage == null)
-        {
-            monitorPage = new MonitorPanel(AppWindow.Id);
-            MonitorHost.Content = monitorPage;
-        }
+        MonitorNav.IsExpanded = true;
+        WorkspaceNav.SelectedItem = MonitorNav.MenuItems.Cast<NavigationViewItem>().Single(item => item.Tag as string == section.ToString());
+    }
+
+    private void WorkspaceInvoked(NavigationView sender, NavigationViewItemInvokedEventArgs args)
+    {
+        if (args.InvokedItemContainer == MonitorNav && MonitorHost.Visibility != Visibility.Visible)
+            // Let the native item finish expanding before selecting its child.
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                if (!closed && Equals(WorkspaceNav.SelectedItem, ScaleNav))
+                    SelectMonitorSection(monitorPage?.CurrentSection ?? MonitorSection.Connection);
+            });
+    }
+
+    private async void WorkspaceChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
+    {
+        if (ScaleWorkspace == null || args.SelectedItem is not NavigationViewItem item) return;
+        bool monitor = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);
         ScaleWorkspace.Visibility = ScaleFooter.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
         MonitorHost.Visibility = monitor ? Visibility.Visible : Visibility.Collapsed;
+        if (!monitor) return;
+        if (monitorPage == null)
+        {
+            monitorPage = new MonitorPanel(AppWindow.Id,
+                requested => { if (MonitorHost.Visibility == Visibility.Visible) SelectMonitorSection(requested); },
+                enabled => MonitorNav.IsEnabled = enabled);
+            MonitorHost.Content = monitorPage;
+        }
+        await monitorPage.ShowSectionAsync(section);
     }
 
     private void Edited(object sender, SelectionChangedEventArgs e) => Preview();

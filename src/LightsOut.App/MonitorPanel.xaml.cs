@@ -9,6 +9,8 @@ using Microsoft.UI.Xaml.Automation;
 
 namespace LightsOut.App;
 
+internal enum MonitorSection { Connection, Picture, Games, Sources, Remote, Maintenance, Presets }
+
 public sealed partial class MonitorPanel : UserControl, IDisposable
 {
     private readonly MonitorAdb adb = new();
@@ -24,9 +26,22 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private bool working;
     private CancellationToken Token => lifetime.Token;
 
-    internal MonitorPanel(Microsoft.UI.WindowId owner)
+    internal static readonly (MonitorSection Section, string Title)[] Sections =
+    [
+        (MonitorSection.Connection, "连接与组件"), (MonitorSection.Picture, "画质"), (MonitorSection.Games, "游戏辅助"),
+        (MonitorSection.Sources, "输入与声音"), (MonitorSection.Remote, "遥控器"), (MonitorSection.Maintenance, "设备维护"),
+        (MonitorSection.Presets, "我的预设")
+    ];
+    internal MonitorSection CurrentSection { get; private set; } = MonitorSection.Connection;
+    private readonly Action<MonitorSection> selectSection;
+    private readonly Action<bool> enableNavigation;
+    private bool ready;
+
+    internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation)
     {
         this.owner = owner;
+        this.selectSection = selectSection;
+        this.enableNavigation = enableNavigation;
         InitializeComponent();
         InitializeConnectionMonitoring();
         if (File.Exists(MonitorAdb.AddressFile))
@@ -40,16 +55,15 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { }
         }
         ShowInstallState();
+        PageScroll.SizeChanged += (_, _) => ArrangeSectionCards();
         Loaded += FirstLoad;
-        PageRoot.SizeChanged += (_, e) => ConnectionLabel.Visibility = e.NewSize.Width < 650 ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private void FirstLoad(object sender, RoutedEventArgs e)
+    private async void FirstLoad(object sender, RoutedEventArgs e)
     {
         Loaded -= FirstLoad;
-        try { LoadWiredDisplays(); }
-        catch (Exception ex) { Notice.Text = ex.Message; }
-        Section.SelectedIndex = 0;
+        ready = true;
+        await WorkAsync(() => RenderSelectedPageAsync(refreshDisplays: true));
     }
 
     private void LoadWiredDisplays()
@@ -73,7 +87,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         DeviceTitle.Text = adb.Device != null ? wirelessModel ?? "无线显示器" : display?.FriendlyName ?? "未选择显示器";
         DeviceDetail.Text = adb.Device != null ? $"无线调试已连接 · {adb.Device}" :
-            display != null ? $"显示线 · {display.Bounds.Width} × {display.Bounds.Height} · {display.DeviceName.Split('\\').Last()}" : "打开连接设置选择设备";
+            display != null ? $"显示线 · {display.Bounds.Width} × {display.Bounds.Height} · {display.DeviceName.Split('\\').Last()}" : "在「连接与组件」选择设备";
         if (WaitingToReconnect)
         {
             DeviceTitle.Text = "无线连接已中断";
@@ -85,19 +99,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         WiredDisplays.IsEnabled = adb.Device == null && !WaitingToReconnect;
         DisconnectButton.Visibility = adb.Device != null || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
     }
-
-    private async void ConnectionSettings_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
-    {
-        if (Network.Visibility == Visibility.Collapsed)
-        {
-            var previous = display?.DeviceId;
-            LoadWiredDisplays();
-            Network.Visibility = Visibility.Visible;
-            PageScroll.ChangeView(null, 0, null, true);
-            if (adb.Device == null && previous != display?.DeviceId) await RenderAsync();
-        }
-        else Network.Visibility = Visibility.Collapsed;
-    });
 
     private async void WiredDisplayChanged(object sender, SelectionChangedEventArgs e)
     {
@@ -125,7 +126,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         working = true;
         ReadProgress.Visibility = Visibility.Visible;
         ReadProgress.IsActive = true;
-        PageScroll.IsEnabled = Section.IsEnabled = Reconnect.IsEnabled = ConnectionButton.IsEnabled = SavePreset.IsEnabled = false;
+        enableNavigation(false);
+        PageScroll.IsEnabled = Reconnect.IsEnabled = SavePreset.IsEnabled = false;
         try
         {
             if (connectionCheck is { IsCompleted: false } pending)
@@ -150,7 +152,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             {
                 ReadProgress.IsActive = false;
                 ReadProgress.Visibility = Visibility.Collapsed;
-                PageScroll.IsEnabled = Section.IsEnabled = Reconnect.IsEnabled = ConnectionButton.IsEnabled = true;
+                enableNavigation(true);
+                PageScroll.IsEnabled = Reconnect.IsEnabled = true;
                 SavePreset.IsEnabled = !WaitingToReconnect && (adb.Device != null || display != null);
             }
         }
@@ -191,17 +194,15 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         catch
         {
             ShowDevice();
-            Network.Visibility = Visibility.Visible;
-            await RenderAsync();
+            await NavigateAsync(MonitorSection.Connection);
             throw;
         }
         lastAddress = adb.Device!;
         JsonFiles.Write(MonitorAdb.AddressFile, lastAddress);
         StartConnectionMonitoring();
         ShowDevice();
-        Network.Visibility = Visibility.Collapsed;
-        if (firstConnection) Section.SelectedIndex = CompanionPage;
-        await RenderAsync();
+        if (firstConnection) await NavigateAsync(MonitorSection.Connection);
+        else await RenderAsync();
     });
 
     private async void Disconnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -225,12 +226,40 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Notice.Text = "配对成功。请在上方输入无线调试主页上的连接端口，再点「连接」。";
     });
 
-    private async void Section_Changed(object sender, SelectionChangedEventArgs e)
+    internal Task ShowSectionAsync(MonitorSection section)
     {
-        if (PageScroll == null) return;
+        if (section == CurrentSection) return Task.CompletedTask;
+        CurrentSection = section;
         PageScroll.ChangeView(null, 0, null, true);
-        await WorkAsync(RenderAsync);
+        return ready ? WorkAsync(() => RenderSelectedPageAsync(section == MonitorSection.Connection)) : Task.CompletedTask;
     }
+
+    // Called within an active operation (for example after saving a preset).
+    private Task NavigateAsync(MonitorSection section)
+    {
+        CurrentSection = section;
+        selectSection(section);
+        PageScroll.ChangeView(null, 0, null, true);
+        return RenderAsync();
+    }
+
+    private async Task RenderSelectedPageAsync(bool refreshDisplays)
+    {
+        if (refreshDisplays) LoadWiredDisplays();
+        await RenderAsync();
+    }
+
+    private void ArrangeSectionCards()
+    {
+        bool connection = CurrentSection == MonitorSection.Connection;
+        bool sideBySide = connection && PageScroll.ActualWidth >= 760;
+        ComponentColumn.Width = sideBySide ? new GridLength(0.85, GridUnitType.Star) : new GridLength(0);
+        SectionCards.ColumnSpacing = sideBySide ? 12 : 0;
+        SectionCards.RowSpacing = connection && !sideBySide ? 12 : 0;
+        Grid.SetColumn(SectionCard, sideBySide ? 1 : 0);
+        Grid.SetRow(SectionCard, connection && !sideBySide ? 1 : 0);
+    }
+
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
         if (adb.Device == null) LoadWiredDisplays();
@@ -338,10 +367,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private async Task RenderAsync()
     {
         ToolsList.Children.Clear();
-        SectionTitle.Text = Section.SelectedItem as string ?? "画质";
+        var page = CurrentSection;
+        bool connection = page == MonitorSection.Connection;
+        Network.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
+        SectionTitle.Text = connection ? "电视端组件" : Sections.First(item => item.Section == page).Title;
         Notice.Text = "正在读取…";
-        RefreshPage.Content = Section.SelectedIndex == CompanionPage ? "检测组件" : "刷新";
-        if (Section.SelectedIndex == CompanionPage)
+        RefreshPage.Content = connection ? "检测组件" : "刷新";
+        ArrangeSectionCards();
+        if (connection)
         {
             await RenderCompanionPageAsync();
             return;
@@ -351,14 +384,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Notice.Text = "正在重连上次的显示器。若屏上已关闭 ADB 调试，请重新开启。";
             return;
         }
-        if (Section.SelectedIndex == 6)
+        if (page == MonitorSection.Presets)
         {
             await RenderPresetsAsync();
             return;
         }
         if (adb.Device == null)
         {
-            if (Section.SelectedIndex == 0 && display != null)
+            if (page == MonitorSection.Picture && display != null)
             {
                 try
                 {
@@ -383,14 +416,13 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
 
         Notice.Text = $"已连接 · {wirelessModel}";
-        int page = Section.SelectedIndex;
-        if (page is 0 or 1)
+        if (page is MonitorSection.Picture or MonitorSection.Games)
         {
-            var fields = page == 0 ? PictureSettings.Picture : PictureSettings.Game;
+            var fields = page == MonitorSection.Picture ? PictureSettings.Picture : PictureSettings.Game;
             Dictionary<string,int> values;
             try { values = await PictureSettings.ReadAsync(adb, fields, Token); }
             catch (IOException ex) { values = []; Notice.Text = ex.Message; }
-            if (page == 0)
+            if (page == MonitorSection.Picture)
             {
                 void Group(string title, params string[] keys)
                 {
@@ -421,9 +453,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 ToolsList.Children.Add(Label("320 Hz 和 FreeSync 暂无已确认的直调接口。"));
             }
         }
-        else if (page == 3) await SourcesAsync();
-        else if (page == 4) Remote();
-        else if (page == 5) await DeviceToolsAsync();
+        else if (page == MonitorSection.Sources) await SourcesAsync();
+        else if (page == MonitorSection.Remote) Remote();
+        else if (page == MonitorSection.Maintenance) await DeviceToolsAsync();
     }
 
     private async Task FirmwareReadingsAsync()
@@ -433,11 +465,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         catch (FileNotFoundException)
         {
             ControlRow("HDR 色调映射", Label("安装电视端组件后可检测当前输入支持的选项。"));
-            ToolsList.Children.Add(ActionButton("管理电视端组件", async () =>
-            {
-                Section.SelectedIndex = CompanionPage;
-                await RenderAsync();
-            }));
+            ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
             return;
         }
         catch (Exception ex) when (ex is IOException or TimeoutException)
@@ -450,7 +478,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         if (capabilities.GetValueOrDefault("picture") != 1)
         {
             ToolsList.Children.Add(Label("将电视端组件更新至 1.2 可读取并调节 HDR 色调映射。"));
-            ToolsList.Children.Add(ActionButton("管理电视端组件", async () => { Section.SelectedIndex = CompanionPage; await RenderAsync(); }));
+            ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
         }
         else if (capabilities.TryGetValue("hdr", out var mapping))
         {

@@ -92,7 +92,7 @@ public sealed partial class MonitorPanel
         var name = new TextBox { Header = "预设名称", MaxLength = 50, PlaceholderText = "例如：夜间游戏" };
         form.Children.Add(name);
         form.Children.Add(Label("包含的设置"));
-        Area preferred = Section.SelectedIndex switch { 1 => Area.Games, 3 => Area.Sound, _ => Area.Picture };
+        Area preferred = CurrentSection switch { MonitorSection.Games => Area.Games, MonitorSection.Sources => Area.Sound, _ => Area.Picture };
         var checks = new Dictionary<Area, CheckBox>();
         foreach (var (area, title) in PresetGroups)
         {
@@ -130,8 +130,7 @@ public sealed partial class MonitorPanel
         try { reply = await dialog.ShowAsync(); }
         finally { openDialog = null; }
         if (reply != ContentDialogResult.Primary || Token.IsCancellationRequested) return;
-        Section.SelectedIndex = 6;
-        await RenderAsync();
+        await NavigateAsync(MonitorSection.Presets);
         Notice.Text = $"已保存「{selectedPreset}」。";
     });
 
