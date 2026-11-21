@@ -270,6 +270,17 @@ public sealed partial class MainWindow : Window
     {
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
     }
+    private async void MonitorTools_Click(object sender, RoutedEventArgs e)
+    {
+        using var panel = new MonitorPanel(Monitor, AppWindow.Id);
+        var dialog = new ContentDialog { XamlRoot = Body.XamlRoot, RequestedTheme = Body.ActualTheme,
+            Title = "显示器工具", Content = panel, CloseButtonText = "关闭" };
+        void WindowClosed(object s, WindowEventArgs args) => dialog.Hide();
+        Closed += WindowClosed;
+        try { await dialog.ShowAsync(); }
+        catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
+        finally { Closed -= WindowClosed; }
+    }
     private void Edited(object sender, SelectionChangedEventArgs e) => Preview();
     private void ClipEdited(object sender, RoutedEventArgs e) => Preview();
     private void DisplayChanged(object sender, SelectionChangedEventArgs e)

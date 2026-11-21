@@ -24,7 +24,7 @@
   </ItemGroup>
   <Target Name="PublishWinUIResources" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
-      <_WinUIPublishAsset Include="$(TargetDir)$(ProjectPriFileName);$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf" />
+      <_WinUIPublishAsset Include="$(TargetDir)$(ProjectPriFileName);$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)MonitorPanel.xbf" />
       <ResolvedFileToPublish Include="@(_WinUIPublishAsset)"
                              RelativePath="%(_WinUIPublishAsset.Filename)%(_WinUIPublishAsset.Extension)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

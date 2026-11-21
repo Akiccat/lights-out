@@ -55,7 +55,11 @@
                             </Grid>
                             <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择窗口模式的游戏" HorizontalAlignment="Stretch"
                                       ToolTipService.ToolTip="应用前请先在游戏中切换到窗口模式" SelectionChanged="Edited"/>
-                            <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
+                                <Button Grid.Column="1" Content="显示器工具" VerticalAlignment="Bottom" Click="MonitorTools_Click"/>
+                            </Grid>
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="显示器对角线" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
