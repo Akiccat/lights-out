@@ -41,6 +41,7 @@ public sealed partial class MonitorPanel
             var reported = await adb.ShellAsync(["settings","get","global","mitv.tvplayer.hdmi.last.source"], Token);
             Notice.Text = reported == s.Id.ToString() ? $"显示器报告当前输入为 {s.Label}。" : $"已请求切换至 {s.Label}，显示器尚未确认。";
         }))), 2);
+        await SoundOutputAsync();
         Heading("声音");
         Buttons([("音量 −", () => KeyAsync("VOLUME_DOWN")), ("静音", () => KeyAsync("VOLUME_MUTE")), ("音量 +", () => KeyAsync("VOLUME_UP"))]);
         if (await ReadVolumeAsync() is { } volume)
@@ -50,6 +51,38 @@ public sealed partial class MonitorPanel
                 await RenderAsync();
                 Notice.Text = $"媒体音量 · {actual}";
             });
+    }
+
+    private async Task SoundOutputAsync()
+    {
+        SoundOutput? output;
+        try { output = await MonitorSound.ReadAsync(adb, Token); }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            Heading("声音输出");
+            ToolsList.Children.Add(Label(ex.Message));
+            return;
+        }
+        if (output is null)
+        {
+            Heading("声音输出");
+            ToolsList.Children.Add(Label("这台电视没有返回当前声音输出。"));
+            return;
+        }
+
+        Heading("声音输出 · " + MonitorSound.Label(output.Device));
+        int current = output.Device;
+        Buttons(MonitorSound.Outputs.Select(item => (item.Id == current || (current == 3 && item.Id == 8) ? "✓ " + item.Label : item.Label,
+            (Func<Task>)(async () =>
+            {
+                await MonitorSound.SetAsync(adb, item.Id, Token);
+                await RenderAsync();
+                Notice.Text = $"声音输出 · {MonitorSound.Label(item.Id)}";
+            }))), 3);
+        var details = new List<string>();
+        if (output.HdmiSystemAudio) details.Add("HDMI 系统音频已开");
+        if (!output.Spdif) details.Add("未检测到光纤输出");
+        if (details.Count > 0) ToolsList.Children.Add(Label(string.Join("　", details)));
     }
 
     private async Task<(int Min, int Value, int Max)?> ReadVolumeAsync()

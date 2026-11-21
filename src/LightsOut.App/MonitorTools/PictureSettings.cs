@@ -11,6 +11,8 @@ internal static class PictureSettings
 {
     // These are the stored MTK color-temperature IDs, not Xiaomi's menu indices.
     internal const int CustomTemperature = 0;
+    internal const string Backlight = "picture_backlight";
+    private const string BacklightJni = "g_disp__disp_back_light";
     internal static readonly PictureControl HdrTone = new("HDR 色调映射", "settings_display_hdr_color_tone", 0, 3,
         [(0, "HGiG"), (1, "层次"), (2, "动态"), (3, "明亮")]);
     public static readonly PictureControl[] Picture =
@@ -80,13 +82,71 @@ internal static class PictureSettings
         if (!control.Accepts(value)) throw new ArgumentOutOfRangeException(nameof(value));
         if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
         if (MonitorLight.IsLightKey(control.Key)) return await MonitorLight.WriteAsync(adb, control, value, token);
-        if (ColorGain.Contains(control) && await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) != CustomTemperature.ToString(CultureInfo.InvariantCulture))
-            throw new IOException("请先将色温设为自定义，再调节 RGB 增益。");
+        if (ColorGain.Any(field => field.Key == control.Key)) return await WriteColorGainsAsync(adb, control, value, token);
+        if (control.Key == Backlight) return await WriteBacklightAsync(adb, control, value, token);
         if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key) &&
             !(control.AllowFirstSelection && (await adb.ObservedSettingsAsync(token)).Contains(control.Key)))
             throw new IOException("当前固件没有返回这项设置，请从屏上菜单调节。");
         await adb.ShellAsync(["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)], token);
         var read = await ReadAsync(adb, [control], token);
         return read.TryGetValue(control.Key, out var actual) ? actual : throw new IOException("命令已发送，设备未返回设置值。");
+    }
+
+    /// <summary>
+    /// The three white-balance channels are committed together. Writing them one by one lets
+    /// the firmware restore the untouched channels to their default.
+    /// </summary>
+    private static async Task<int> WriteColorGainsAsync(MonitorAdb adb, PictureControl control, int value, CancellationToken token)
+    {
+        if (await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) !=
+            CustomTemperature.ToString(CultureInfo.InvariantCulture))
+            throw new IOException("请先将色温设为自定义，再调节 RGB 增益。");
+        int channel = Array.FindIndex(ColorGain, field => field.Key == control.Key);
+        var gains = new int[ColorGain.Length];
+        int[] others = [.. Enumerable.Range(0, ColorGain.Length).Where(index => index != channel)];
+        var stored = await adb.ShellAsync(["settings", "get", "global", ColorGain[others[0]].Key,
+            "&&", "settings", "get", "global", ColorGain[others[1]].Key], token);
+        var lines = stored.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (lines.Length != 2) throw new IOException("当前固件没有返回 RGB 增益，请从屏上菜单调节。");
+        for (int index = 0; index < others.Length; index++)
+            if (!int.TryParse(lines[index], CultureInfo.InvariantCulture, out gains[others[index]]))
+                throw new IOException("当前固件没有返回 RGB 增益，请从屏上菜单调节。");
+        gains[channel] = value;
+
+        // Commit the three channels through the factory API; firmware without it falls back to
+        // the stored settings and the readback below reports the truth either way.
+        try
+        {
+            var result = await MonitorTool.RunAsync(adb, "PictureTool", ["colorGains",
+                gains[0].ToString(CultureInfo.InvariantCulture), gains[1].ToString(CultureInfo.InvariantCulture),
+                gains[2].ToString(CultureInfo.InvariantCulture)], token);
+            if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受 RGB 增益：" + error);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { /* Stored settings below still apply. */ }
+        await adb.ShellAsync(["settings", "put", "global", ColorGain[0].Key, gains[0].ToString(CultureInfo.InvariantCulture), "&&",
+            "settings", "put", "global", ColorGain[1].Key, gains[1].ToString(CultureInfo.InvariantCulture), "&&",
+            "settings", "put", "global", ColorGain[2].Key, gains[2].ToString(CultureInfo.InvariantCulture)], token);
+        var read = await ReadAsync(adb, [control], token);
+        return read.TryGetValue(control.Key, out var actual) ? actual : throw new IOException("命令已发送，设备未返回设置值。");
+    }
+
+    /// <summary>Large backlight jumps make the panel overshoot, so the value is walked there.</summary>
+    private static async Task<int> WriteBacklightAsync(MonitorAdb adb, PictureControl control, int value, CancellationToken token)
+    {
+        if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key))
+            throw new IOException("当前固件没有返回这项设置，请从屏上菜单调节。");
+        var stored = (await adb.ShellAsync(["settings", "get", "global", control.Key], token)).Trim();
+        int current = int.TryParse(stored, CultureInfo.InvariantCulture, out var parsed) ? Math.Clamp(parsed, 0, 100) : value;
+        int step = Math.Max(1, (int)Math.Ceiling(Math.Abs(value - current) / 12.0));
+        try
+        {
+            await MonitorTool.RunAsync(adb, "PictureTool", ["ramp", BacklightJni,
+                current.ToString(CultureInfo.InvariantCulture), value.ToString(CultureInfo.InvariantCulture),
+                step.ToString(CultureInfo.InvariantCulture), "12"], token);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { /* One step below is enough. */ }
+        await adb.ShellAsync(["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)], token);
+        var read = await ReadAsync(adb, [control], token);
+        return read.TryGetValue(control.Key, out var actual) ? actual : value;
     }
 }
