@@ -196,6 +196,14 @@ internal sealed class MonitorAdb : IDisposable
         if (!result.Split('\n').Any(line => line.Trim() == "Success")) throw new IOException(result);
     }
 
+    public async Task PushAsync(string local, string remote, CancellationToken token)
+    {
+        await RunAsync(["-s", Device ?? throw new IOException("请先连接显示器。"), "push", local, remote], token, timeoutSeconds: 60);
+        var size = (await ShellAsync(["stat", "-c", "%s", remote], token)).Trim();
+        if (size != new FileInfo(local).Length.ToString(System.Globalization.CultureInfo.InvariantCulture))
+            throw new IOException("组件推送不完整，请重试。");
+    }
+
     public async Task UninstallCompanionAsync(CancellationToken token)
     {
         var result = await RunAsync(["-s", Device ?? throw new IOException("请先连接显示器。"), "uninstall",

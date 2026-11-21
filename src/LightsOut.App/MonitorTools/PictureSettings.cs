@@ -50,8 +50,8 @@ internal static class PictureSettings
             fields = fields.Where(f => f.Key != HdrTone.Key).ToArray();
             try
             {
-                var data = await MonitorCompanion.ReadAsync(adb, token);
-                if (data.TryGetValue("hdr", out int hdr) && MonitorCompanion.CanChooseHdr(data, hdr)) values[HdrTone.Key] = hdr;
+                var reading = await MonitorHdr.ReadAsync(adb, token);
+                if (reading.Confirmed) values[HdrTone.Key] = reading.Menu;
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { /* Continue with the other picture settings. */ }
         }
@@ -78,7 +78,7 @@ internal static class PictureSettings
     public static async Task<int> WriteAsync(MonitorAdb adb, PictureControl control, int value, CancellationToken token)
     {
         if (!control.Accepts(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        if (control.Key == HdrTone.Key) return await MonitorCompanion.SetHdrAsync(adb, value, token);
+        if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
         if (ColorGain.Contains(control) && await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) != CustomTemperature.ToString(CultureInfo.InvariantCulture))
             throw new IOException("请先将色温设为自定义，再调节 RGB 增益。");
         if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key) &&

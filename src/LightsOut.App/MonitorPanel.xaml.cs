@@ -392,35 +392,32 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async Task FirmwareReadingsAsync()
     {
+        Heading("HDR");
+        try
+        {
+            var reading = await MonitorHdr.ReadAsync(adb, Token);
+            if (reading.Confirmed) Setting(PictureSettings.HdrTone, reading.Menu);
+            else ControlRow("HDR 色调映射", Label("当前固件没有返回可确认的 HDR 档位。"));
+            if (!reading.InScene) ToolsList.Children.Add(Label("当前画面不是 HDR，切换后的档位会在进入 HDR 时生效。"));
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            ControlRow("HDR 色调映射", Label(ex.Message));
+        }
+
         Dictionary<string,int> capabilities;
         try { capabilities = await MonitorCompanion.ReadAsync(adb, Token); }
         catch (FileNotFoundException)
         {
-            ControlRow("HDR 色调映射", Label("安装电视端组件后可检测当前输入支持的选项。"));
+            ToolsList.Children.Add(Label("安装电视端组件后可读取响应时间和色域。"));
             ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
             return;
         }
         catch (Exception ex) when (ex is IOException or TimeoutException)
         {
-            ToolsList.Children.Add(Label(ex.Message));
             return;
         }
 
-        Heading("HDR");
-        if (capabilities.GetValueOrDefault("liveHdrApi") != 1)
-        {
-            ToolsList.Children.Add(Label("更新电视端组件后可检测 HDR 直调。"));
-            ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
-        }
-        else if (capabilities.TryGetValue("hdr", out var mapping))
-        {
-            var control = PictureSettings.HdrTone;
-            if (MonitorCompanion.CanChooseHdr(capabilities, mapping))
-                Setting(control with { Choices = control.Choices!.Where(c => MonitorCompanion.CanChooseHdr(capabilities, c.Value)).ToArray() }, mapping);
-            else ControlRow(control.Label, Label(ChoiceLabel(control, mapping)));
-        }
-        else ControlRow("HDR 色调映射", Label(capabilities.TryGetValue("hdrActive", out var active) && active == 0
-            ? "当前画面模式未启用 HDR 映射" : "当前固件未提供可验证的 HDR 直调"));
         var status = new List<string>();
         if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
         if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");

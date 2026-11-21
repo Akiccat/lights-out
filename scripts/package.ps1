@@ -33,7 +33,7 @@ try {
     [IO.File]::WriteAllText((Join-Path $stage 'LightsOut.portable'), $version)
     Copy-Item -LiteralPath 'docs\portable.md' -Destination (Join-Path $stage '使用说明.md')
 
-    foreach ($required in @('LightsOut.exe','app\LightsOut.App.exe','app\Assets\LightsOut.Monitor.apk','app\Assets\Eclipse.png','app\Assets\CrtChassis.png','app\Assets\CrtPhosphor.png','app\Assets\LightsOut.ico','app\size-presets.json','app\Microsoft.ui.xaml.dll','app\resources.pri','app\App.xbf','app\MainWindow.xbf','app\MonitorPanel.xbf','app\coreclr.dll','app\LightsOut.Host.exe','app\LightsOut.Host.deps.json','app\LightsOut.App.deps.json')) {
+    foreach ($required in @('LightsOut.exe','app\LightsOut.App.exe','app\Assets\LightsOut.Monitor.apk','app\Assets\HdrToneTool.jar','app\Assets\Eclipse.png','app\Assets\CrtChassis.png','app\Assets\CrtPhosphor.png','app\Assets\LightsOut.ico','app\size-presets.json','app\Microsoft.ui.xaml.dll','app\resources.pri','app\App.xbf','app\MainWindow.xbf','app\MonitorPanel.xbf','app\coreclr.dll','app\LightsOut.Host.exe','app\LightsOut.Host.deps.json','app\LightsOut.App.deps.json')) {
         if (-not (Test-Path -LiteralPath (Join-Path $stage $required) -PathType Leaf)) { throw "Missing release component: $required" }
     }
     $verifiedStage = (Resolve-Path -LiteralPath $stage).Path
