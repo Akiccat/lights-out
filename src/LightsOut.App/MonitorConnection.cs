@@ -1,6 +1,5 @@
 using LightsOut.App.MonitorTools;
 using LightsOut.Core;
-using LightsOut.Windows;
 using Microsoft.UI.Xaml;
 
 namespace LightsOut.App;
@@ -38,7 +37,7 @@ public sealed partial class MonitorPanel
     private void StartConnectionMonitoring()
     {
         monitoredAddress = KeepConnection.IsChecked == true ? adb.Device : null;
-        if (Link != MonitorLink.None) connectionTimer.Start();
+        if (Connected) connectionTimer.Start();
     }
 
     private void StopConnectionMonitoring()
@@ -72,14 +71,7 @@ public sealed partial class MonitorPanel
         bool hadWireless = adb.Device != null;
         try
         {
-            if (display is { } wired)
-            {
-                var screens = await Task.Run(DesktopCatalog.Displays, token);
-                if (token.IsCancellationRequested || screens.Any(d => d.DeviceId == wired.DeviceId)) return;
-                display = null;
-                connectionTimer.Stop();
-            }
-            else if (hadWireless)
+            if (hadWireless)
             {
                 await adb.CheckConnectionAsync(keepAlive: KeepConnection.IsChecked == true, token);
                 return;

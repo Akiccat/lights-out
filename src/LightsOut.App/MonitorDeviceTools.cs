@@ -15,12 +15,7 @@ public sealed partial class MonitorPanel
 
     private async Task<string> DeviceFileAsync(string name)
     {
-        if (adb.Device == null)
-        {
-            var id = display?.DeviceId ?? throw new IOException("请先在连接设置中选择显示器。");
-            var wiredKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("DDC/" + id)));
-            return Path.Combine(ProductPaths.Root, "local", "monitor", "devices", wiredKey, name + ".json");
-        }
+        if (!Connected) throw new IOException("请先连接显示器。");
         if (deviceKey == null)
         {
             var serial = await adb.ShellAsync(["getprop", "ro.serialno"], Token);

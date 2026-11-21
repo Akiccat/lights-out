@@ -1,6 +1,5 @@
 using LightsOut.App.MonitorTools;
 using LightsOut.Core;
-using LightsOut.Windows;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Automation;
@@ -12,7 +11,7 @@ public sealed partial class MonitorPanel
 {
     [Flags]
     private enum Area { None = 0, Picture = 1, Games = 2, Sound = 8, All = Picture | Games | Sound }
-    private const string WiredBrightness = "ddc_brightness", WiredContrast = "ddc_contrast", Volume = "media_volume";
+    private const string Volume = "media_volume";
     private const string Temperature = "picture_color_temperature", Mode = "picture_mode";
     private static readonly (Area Area, string Title)[] PresetGroups =
         [(Area.Picture, "画质"), (Area.Games, "游戏辅助"), (Area.Sound, "媒体音量")];
@@ -23,7 +22,7 @@ public sealed partial class MonitorPanel
     private static Area GroupOf(string key)
     {
         if (key == Volume) return Area.Sound;
-        if (key.StartsWith("atmosphere_light_", StringComparison.Ordinal)) return Area.None;
+        if (key is "ddc_brightness" or "ddc_contrast" || key.StartsWith("atmosphere_light_", StringComparison.Ordinal)) return Area.None;
         if (PictureSettings.Game.Any(f => f.Key == key)) return Area.Games;
         return Area.Picture;
     }
@@ -35,7 +34,7 @@ public sealed partial class MonitorPanel
             if (field.Key == Mode && !field.Accepts(entry.Value)) return $"画面模式 · 固件档位 {entry.Value}";
             return $"{field.Label} {ChoiceLabel(field, entry.Value)}";
         }
-        var name = entry.Key switch { WiredBrightness => "亮度", WiredContrast => "对比度", Volume => "媒体音量", _ => entry.Key };
+        var name = entry.Key == Volume ? "媒体音量" : entry.Key;
         return $"{name} {entry.Value}";
     }
 
@@ -45,14 +44,7 @@ public sealed partial class MonitorPanel
     private async Task<PresetValues> SnapshotAsync(Area areas)
     {
         var result = new PresetValues();
-        if (adb.Device == null)
-        {
-            if (display == null) return result;
-            var ranges = await Task.Run(() => MonitorPicture.Read(display), Token);
-            if (ranges.Brightness is { } b) result[WiredBrightness] = checked((int)b.Current);
-            if (ranges.Contrast is { } c) result[WiredContrast] = checked((int)c.Current);
-            return result;
-        }
+        if (!Connected) return result;
 
         var fields = new List<PictureControl>();
         if (areas.HasFlag(Area.Picture)) { fields.AddRange(PictureSettings.Picture); fields.AddRange(PictureSettings.ColorGain); fields.Add(PictureSettings.HdrTone); }
@@ -136,7 +128,7 @@ public sealed partial class MonitorPanel
 
     private async Task RenderPresetsAsync()
     {
-        if (adb.Device == null && display == null) { Notice.Text = "选择显示器后可查看它的预设。"; return; }
+        if (!Connected) { Notice.Text = "连接显示器后可查看它的预设。"; return; }
         string file = await DeviceFileAsync("picture-presets");
         var library = LoadLibrary(file);
         if (library.Count == 0)
@@ -282,44 +274,31 @@ public sealed partial class MonitorPanel
 
     private async Task WriteSnapshotAsync(PresetValues target)
     {
-        if (adb.Device == null)
+        if (!Connected) throw new IOException("显示器已断开连接。");
+        async Task WriteField(PictureControl field, int value)
         {
-            var current = await SnapshotAsync(AreasOf(target));
-            foreach (var (key, value) in target)
-            {
-                if (current.GetValueOrDefault(key, -1) == value) continue;
-                if (display == null || key is not (WiredBrightness or WiredContrast) || value < 0)
-                    throw new IOException("有线显示器或设置已变化。");
-                await Task.Run(() => MonitorPicture.Set(display, key == WiredBrightness, (uint)value), Token);
-            }
+            var read = await PictureSettings.ReadAsync(adb, [field], Token);
+            if (read.TryGetValue(field.Key, out var existing) && existing == value) return;
+            if (field.Key == Mode && !field.Accepts(value)) field = await ReportedModeControlAsync();
+            var actual = await PictureSettings.WriteAsync(adb, field, value, Token);
+            if (actual != value) throw new IOException($"设备未确认「{field.Label}」。");
+            if (field.Key == Mode) await Task.Delay(800, Token);
         }
-        else
-        {
-            async Task WriteField(PictureControl field, int value)
+
+        foreach (var field in PictureSettings.Picture.Concat(PictureSettings.Game))
+            if (target.TryGetValue(field.Key, out int value)) await WriteField(field, value);
+        var colorTemp = PictureSettings.Picture.Single(f => f.Key == Temperature);
+        foreach (var field in PictureSettings.ColorGain)
+            if (target.TryGetValue(field.Key, out int gain))
             {
                 var read = await PictureSettings.ReadAsync(adb, [field], Token);
-                if (read.TryGetValue(field.Key, out var existing) && existing == value) return;
-                if (field.Key == Mode && !field.Accepts(value)) field = await ReportedModeControlAsync();
-                var actual = await PictureSettings.WriteAsync(adb, field, value, Token);
-                if (actual != value) throw new IOException($"设备未确认「{field.Label}」。");
-                if (field.Key == Mode) await Task.Delay(800, Token);
+                if (read.TryGetValue(field.Key, out var value) && value == gain) continue;
+                await WriteField(colorTemp, PictureSettings.CustomTemperature);
+                await WriteField(field, gain);
             }
-
-            foreach (var field in PictureSettings.Picture.Concat(PictureSettings.Game))
-                if (target.TryGetValue(field.Key, out int value)) await WriteField(field, value);
-            var colorTemp = PictureSettings.Picture.Single(f => f.Key == Temperature);
-            foreach (var field in PictureSettings.ColorGain)
-                if (target.TryGetValue(field.Key, out int gain))
-                {
-                    var read = await PictureSettings.ReadAsync(adb, [field], Token);
-                    if (read.TryGetValue(field.Key, out var value) && value == gain) continue;
-                    await WriteField(colorTemp, PictureSettings.CustomTemperature);
-                    await WriteField(field, gain);
-                }
-            if (target.TryGetValue(Temperature, out int finalTemperature)) await WriteField(colorTemp, finalTemperature);
-            if (target.TryGetValue(PictureSettings.HdrTone.Key, out int mapping)) await WriteField(PictureSettings.HdrTone, mapping);
-            if (target.TryGetValue(Volume, out var level)) await WriteVolumeAsync(level);
-        }
+        if (target.TryGetValue(Temperature, out int finalTemperature)) await WriteField(colorTemp, finalTemperature);
+        if (target.TryGetValue(PictureSettings.HdrTone.Key, out int mapping)) await WriteField(PictureSettings.HdrTone, mapping);
+        if (target.TryGetValue(Volume, out var level)) await WriteVolumeAsync(level);
         var readback = await SnapshotAsync(AreasOf(target));
         foreach (var entry in target)
             if (!readback.TryGetValue(entry.Key, out int actual) || actual != entry.Value)

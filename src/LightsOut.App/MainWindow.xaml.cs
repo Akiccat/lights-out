@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
     private LayoutRequest? request;
     private string? inputError;
     private MonitorPanel? monitorPage;
-    private MonitorLink menuLink;
+    private bool monitorConnected;
     private readonly Border sidebarMarker = new();
     private readonly Dictionary<NavigationViewItem, Border> markerSlots = [];
     private Border? activeMarkerSlot;
@@ -306,37 +306,34 @@ public sealed partial class MainWindow : Window
         if (slot != null) slot.Child = sidebarMarker;
     }
 
-    private void UpdateMonitorMenus(MonitorLink link)
+    private void UpdateMonitorMenus(bool connected)
     {
-        if (menuLink == link) return;
-        menuLink = link;
+        if (monitorConnected == connected) return;
+        monitorConnected = connected;
         bool onMonitor = MonitorHost.Visibility == Visibility.Visible;
-        if (onMonitor && link == MonitorLink.None) WorkspaceNav.SelectedItem = MonitorNav;
-        int index = 0;
+        if (!connected)
+        {
+            if (onMonitor) WorkspaceNav.SelectedItem = MonitorNav;
+            MonitorNav.MenuItems.Clear();
+            MonitorNav.IsExpanded = false;
+            return;
+        }
         foreach (var (section, title) in MonitorPanel.Sections)
         {
-            monitorItems.TryGetValue(section, out var item);
-            if (link == MonitorLink.None || !MonitorPanel.Available(section, link))
-            {
-                if (item != null) MonitorNav.MenuItems.Remove(item);
-                continue;
-            }
-            if (item == null)
+            if (!monitorItems.TryGetValue(section, out var item))
             {
                 item = new NavigationViewItem { Tag = section.ToString() };
                 SetNavigationLabel(item, title);
                 monitorItems.Add(section, item);
             }
-            if (!MonitorNav.MenuItems.Contains(item)) MonitorNav.MenuItems.Insert(index, item);
-            index++;
+            MonitorNav.MenuItems.Add(item);
         }
-        if (link == MonitorLink.None) MonitorNav.IsExpanded = false;
-        else if (onMonitor) SelectMonitorSection(monitorPage?.CurrentSection ?? MonitorSection.Connection);
+        if (onMonitor) SelectMonitorSection(monitorPage?.CurrentSection ?? MonitorSection.Connection);
     }
 
     private void SelectMonitorSection(MonitorSection section)
     {
-        if (menuLink == MonitorLink.None) { WorkspaceNav.SelectedItem = MonitorNav; return; }
+        if (!monitorConnected) { WorkspaceNav.SelectedItem = MonitorNav; return; }
         MonitorNav.IsExpanded = true;
         WorkspaceNav.SelectedItem = monitorItems[section];
     }

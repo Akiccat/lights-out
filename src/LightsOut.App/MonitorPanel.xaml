@@ -37,20 +37,14 @@
                 <Border x:Name="Network" Style="{StaticResource Card}" VerticalAlignment="Top">
                     <StackPanel Spacing="10">
                         <TextBlock Text="连接设置" FontSize="20"/>
-                        <SelectorBar x:Name="Transport" Margin="-4,0,0,0" AutomationProperties.Name="连接方式">
-                            <SelectorBarItem x:Name="WirelessTab" Text="无线调试"/>
-                            <SelectorBarItem x:Name="WiredTab" Text="显示线"/>
-                        </SelectorBar>
-                        <ComboBox x:Name="WiredDisplays" Header="目标显示器" Visibility="Collapsed" MinWidth="0"
-                                  HorizontalAlignment="Stretch" DropDownOpened="WiredDisplays_Opened" PlaceholderText="选择显示器"/>
                         <TextBox x:Name="Address" Header="显示器地址" PlaceholderText="输入 IP 或 IP:端口"/>
                         <StackPanel x:Name="Installer" Spacing="4" Visibility="Collapsed">
                             <HyperlinkButton Content="Google Android SDK 使用条款" NavigateUri="https://developer.android.com/studio/terms"/>
                             <Button Content="同意条款并下载 ADB（约 8 MB）" Click="Install_Click"/>
                         </StackPanel>
                         <Button x:Name="ConnectionAction" Style="{StaticResource AccentButtonStyle}"
-                                Content="连接无线设备" Click="ConnectionAction_Click"/>
-                        <Expander x:Name="WirelessOptions" Header="无线选项" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                                Content="连接" Click="ConnectionAction_Click"/>
+                        <Expander x:Name="ConnectionOptions" Header="连接选项" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
                             <StackPanel Spacing="10">
                                 <CheckBox x:Name="KeepConnection" Content="保持 ADB 连接，掉线后自动重连" IsChecked="True"/>
                                 <StackPanel x:Name="WirelessSetup" Spacing="7">
