@@ -9,6 +9,13 @@ import java.nio.charset.StandardCharsets;
 /**
  * Minimal picture bridge for the MediaTek panel APIs that a plain application cannot load.
  *
+ *   get <key> <result>
+ *       Reads one native panel value.
+ *
+ *   set <key> <value> <result>
+ *       Writes one native panel value. The caller keeps the stored settings in step and
+ *       refreshes the picture engine, exactly like the television's own menu does.
+ *
  *   colorGains <red> <green> <blue> <result>
  *       Commits all three white-balance channels in one call. Writing the three stored keys
  *       one by one lets the firmware restore the untouched channels to 1024.
@@ -16,16 +23,14 @@ import java.nio.charset.StandardCharsets;
  *   ramp <key> <from> <to> <step> <stepMillis> <result>
  *       Steps a native value towards the target. A single large jump makes the panel overshoot
  *       or flash, which is why the television's own brightness key walks in small steps.
- *
- * There is no arbitrary command, no shell string and no free-form key list beyond the ramp.
  */
 public final class PictureTool {
     private static final String CONFIG_JAR = "/system/framework/mitvmiddlewareimpl.jar";
     private static final String CONFIG_APK = "/system_ext/priv-app/TvServices/TvServices.apk";
     private static final String NATIVE_LIBS = "/vendor/lib64:/system/lib64:/system_ext/lib64";
 
-    private static Method configSet;
     private static Method configGet;
+    private static Method configSet;
     private static Object display;
     private static Object userTemperature;
     private static Constructor<?> colorData;
@@ -39,6 +44,19 @@ public final class PictureTool {
                 return;
             }
             load();
+            if ("get".equals(args[0])) {
+                write(output, "value=" + configGet.invoke(null, -1, args[1]));
+                return;
+            }
+            if ("set".equals(args[0])) {
+                int value = number(args, 2, -1);
+                int status = (Integer) configSet.invoke(null, -1, args[1], value, 3);
+                String applied;
+                try { applied = String.valueOf(configGet.invoke(null, -1, args[1])); }
+                catch (Throwable unreadable) { applied = "?"; }
+                write(output, "applied=" + applied + " status=" + status);
+                return;
+            }
             if ("colorGains".equals(args[0])) {
                 int red = number(args, 1, 1024), green = number(args, 2, 1024), blue = number(args, 3, 1024);
                 Object data = colorData.newInstance(clamp(red, 524, 1524), clamp(green, 524, 1524), clamp(blue, 524, 1524),

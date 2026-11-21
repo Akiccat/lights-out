@@ -15,6 +15,16 @@ internal static class PictureSettings
     private const string BacklightJni = "g_disp__disp_back_light";
     internal static readonly PictureControl HdrTone = new("HDR 色调映射", "settings_display_hdr_color_tone", 0, 3,
         [(0, "HGiG"), (1, "层次"), (2, "动态"), (3, "明亮")]);
+    // These two have no settings listener: only the native key moves the panel.
+    internal static readonly PictureControl Response = new("灰阶响应时间", "picture_response_time", 1, 3,
+        [(1, "普通"), (2, "快速"), (3, "高速")]);
+    internal static readonly PictureControl Gamut = new("色域", "tv_picture_advanced_video_color_space", 0, 7,
+        [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")]);
+    private static readonly Dictionary<string, string> NativeKeys = new(StringComparer.Ordinal)
+    {
+        [Response.Key] = "g_video__vid_od_response_time",
+        [Gamut.Key] = "g_video__vid_gamut_mapping_mode"
+    };
     public static readonly PictureControl[] Picture =
     [
         new("画面模式", "picture_mode", 0, 0, [(14,"标准"), (10,"游戏"), (9,"电影")]),
@@ -82,6 +92,7 @@ internal static class PictureSettings
         if (!control.Accepts(value)) throw new ArgumentOutOfRangeException(nameof(value));
         if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
         if (MonitorLight.IsLightKey(control.Key)) return await MonitorLight.WriteAsync(adb, control, value, token);
+        if (NativeKeys.TryGetValue(control.Key, out var native)) return await WriteNativeAsync(adb, control, native, value, token);
         if (ColorGain.Any(field => field.Key == control.Key)) return await WriteColorGainsAsync(adb, control, value, token);
         if (control.Key == Backlight) return await WriteBacklightAsync(adb, control, value, token);
         if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key) &&
@@ -90,6 +101,27 @@ internal static class PictureSettings
         await adb.ShellAsync(["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)], token);
         var read = await ReadAsync(adb, [control], token);
         return read.TryGetValue(control.Key, out var actual) ? actual : throw new IOException("命令已发送，设备未返回设置值。");
+    }
+
+    /// <summary>
+    /// Writes one native panel value, mirrors the stored settings and refreshes the picture
+    /// engine the same way the television's own menu does.
+    /// </summary>
+    private static async Task<int> WriteNativeAsync(MonitorAdb adb, PictureControl control, string native, int value, CancellationToken token)
+    {
+        var result = await MonitorTool.RunAsync(adb, "PictureTool",
+            ["set", native, value.ToString(CultureInfo.InvariantCulture)], token);
+        if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受这项设置：" + error);
+        int applied = MonitorTool.Value(result, "applied");
+        if (applied != value) throw new IOException("电视未确认这项设置。");
+
+        List<string> put = ["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)];
+        if (control.Key == Gamut.Key)
+            put.AddRange(["&&", "settings", "put", "global", "tv_picture_video_color_space",
+                value.ToString(CultureInfo.InvariantCulture)]);
+        await adb.ShellAsync([.. put], token);
+        await adb.ShellAsync(["am", "broadcast", "-a", "com.xiaomi.mitv.action.PIC_MODE_CHANGED", "--ei", "picmode", "7"], token);
+        return applied;
     }
 
     /// <summary>

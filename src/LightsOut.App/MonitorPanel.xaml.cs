@@ -451,27 +451,23 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             ControlRow("HDR 色调映射", Label(ex.Message));
         }
 
-        Dictionary<string,int> capabilities;
-        try { capabilities = await MonitorCompanion.ReadAsync(adb, Token); }
-        catch (FileNotFoundException)
-        {
-            ToolsList.Children.Add(Label("安装电视端组件后可读取响应时间和色域。"));
-            ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
-            return;
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException)
-        {
-            return;
-        }
+        await PanelExtrasAsync();
+    }
 
-        var status = new List<string>();
-        if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
-        if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");
-        if (status.Count > 0)
-        {
-            Heading("固件读数");
-            ToolsList.Children.Add(Label(string.Join("　", status)));
-        }
+    /// <summary>
+    /// Response time and colour space have no settings listener on this firmware: the stored
+    /// value alone leaves the panel untouched, so both are written through the native key.
+    /// </summary>
+    private async Task PanelExtrasAsync()
+    {
+        var stored = (await adb.ShellAsync(["settings", "get", "global", PictureSettings.Response.Key, "&&",
+            "settings", "get", "global", PictureSettings.Gamut.Key], Token))
+            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
+        if (stored.Length != 2) return;
+        if (int.TryParse(stored[0], out var response) && PictureSettings.Response.Accepts(response))
+            Setting(PictureSettings.Response, response);
+        if (int.TryParse(stored[1], out var gamut) && PictureSettings.Gamut.Accepts(gamut))
+            Setting(PictureSettings.Gamut, gamut);
     }
 
     private static string ChoiceLabel(PictureControl field, int value) =>
