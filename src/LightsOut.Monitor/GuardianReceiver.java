@@ -2,7 +2,10 @@ package lightsout.monitor;
 
 import android.app.AlarmManager;
 import android.app.PendingIntent;
+import android.app.job.JobInfo;
+import android.app.job.JobScheduler;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.os.SystemClock;
@@ -14,7 +17,10 @@ import android.os.SystemClock;
 public final class GuardianReceiver extends BroadcastReceiver {
     private static final String ACTION_CHECK = "lightsout.monitor.GUARDIAN_CHECK";
     private static final long FIRST_CHECK = 20_000;
-    private static final long INTERVAL = 30 * 60 * 1000;
+    private static final long ALARM_INTERVAL = 30 * 60 * 1000;
+    /** The job is the path that survives a restart, so it retries more often. */
+    private static final long JOB_INTERVAL = 15 * 60 * 1000;
+    private static final int JOB_ID = 1;
 
     @Override public void onReceive(Context context, Intent intent) {
         final PendingResult pending = goAsync();
@@ -36,14 +42,35 @@ public final class GuardianReceiver extends BroadcastReceiver {
         }, "lightsout-guardian").start();
     }
 
+    /** Runs one check after the given delay; used to verify the restore on a live display. */
+    static void scheduleSoon(Context context, long delayMillis) {
+        JobScheduler jobs = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (jobs == null) return;
+        JobInfo job = new JobInfo.Builder(JOB_ID + 1, new ComponentName(context, GuardianJobService.class))
+                .setMinimumLatency(Math.max(0, delayMillis))
+                .build();
+        jobs.schedule(job);
+    }
+
     /** Arms the periodic check; safe to call repeatedly. */
     static void schedule(Context context) {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarms == null) return;
-        Intent intent = new Intent(context, GuardianReceiver.class).setAction(ACTION_CHECK);
-        PendingIntent pending = PendingIntent.getBroadcast(context, 1, intent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        alarms.setInexactRepeating(AlarmManager.ELAPSED_REALTIME,
-                SystemClock.elapsedRealtime() + INTERVAL, INTERVAL, pending);
+        if (alarms != null) {
+            Intent intent = new Intent(context, GuardianReceiver.class).setAction(ACTION_CHECK);
+            PendingIntent pending = PendingIntent.getBroadcast(context, 1, intent,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            alarms.setInexactRepeating(AlarmManager.ELAPSED_REALTIME,
+                    SystemClock.elapsedRealtime() + ALARM_INTERVAL, ALARM_INTERVAL, pending);
+        }
+        // The system re-queues a persisted job by itself after a restart, so this path does not
+        // depend on the boot broadcast being delivered to this package.
+        JobScheduler jobs = (JobScheduler) context.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        if (jobs == null) return;
+        JobInfo job = new JobInfo.Builder(JOB_ID, new ComponentName(context, GuardianJobService.class))
+                .setPersisted(true)
+                .setPeriodic(JOB_INTERVAL)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
+                .build();
+        jobs.schedule(job);
     }
 }

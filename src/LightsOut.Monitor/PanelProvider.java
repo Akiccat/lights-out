@@ -31,6 +31,13 @@ public final class PanelProvider extends ContentProvider {
             result.putString("status", AdbKeepAlive.probe(getContext()));
             return result;
         }
+        if ("guardianIn".equals(method) && getContext() != null) {
+            int seconds = 30;
+            try { seconds = Integer.parseInt(key == null ? "" : key.trim()); } catch (NumberFormatException ignored) { }
+            GuardianReceiver.scheduleSoon(getContext(), seconds * 1000L);
+            result.putString("status", "scheduled=" + seconds);
+            return result;
+        }
         // Run SDK calls under the ordinary companion application's identity.
         long caller = Binder.clearCallingIdentity();
         try { return PanelControl.call(getContext(), method, key); }

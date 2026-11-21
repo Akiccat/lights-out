@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="7" android:versionName="1.6">
+          package="lightsout.monitor" android:versionCode="10" android:versionName="1.9">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -21,5 +21,7 @@
                 <action android:name="mitv.action.STR_BOOT_COMPLETED"/>
             </intent-filter>
         </receiver>
+        <service android:name=".GuardianJobService" android:exported="true"
+                 android:permission="android.permission.BIND_JOB_SERVICE"/>
     </application>
 </manifest>
