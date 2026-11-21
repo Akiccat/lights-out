@@ -89,16 +89,29 @@ public sealed partial class MonitorPanel
     }
 
     private sealed record UiScale(string Size, string Density);
-
-    private async Task<UiScale> ScaleAsync()
+    private sealed record WindowMetric(string Physical, string? Override)
     {
-        async Task<string> Read(string key, string pattern)
+        public string Effective => Override ?? Physical;
+        public bool Matches(string requested) => requested == "reset" ? Override == null : Effective == requested;
+    }
+    private sealed record ScaleReading(WindowMetric Size, WindowMetric Density)
+    {
+        public UiScale Overrides => new(Size.Override ?? "reset", Density.Override ?? "reset");
+    }
+
+    private async Task<ScaleReading> ScaleAsync()
+    {
+        async Task<WindowMetric> Read(string key, string pattern)
         {
             var result = await adb.ShellAsync(["wm", key], Token);
-            if (!Regex.IsMatch(result, "^Physical " + key + ": " + pattern, RegexOptions.Multiline | RegexOptions.IgnoreCase))
-                throw new IOException("设备没有返回有效的 " + key + "。");
-            var match = Regex.Match(result, "^Override " + key + ": (" + pattern + ")", RegexOptions.Multiline | RegexOptions.IgnoreCase);
-            return match.Success ? match.Groups[1].Value : "reset";
+            const RegexOptions options = RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+            string? Value(string kind)
+            {
+                var match = Regex.Match(result, $@"^{kind} {key}:[ \t]*({pattern})[ \t]*\r?$", options);
+                return match.Success ? match.Groups[1].Value : null;
+            }
+            var physical = Value("Physical") ?? throw new IOException("设备未返回有效的系统界面尺寸或密度。");
+            return new(physical, Value("Override"));
         }
         return new(await Read("size", @"\d+x\d+"), await Read("density", @"\d+"));
     }
@@ -110,12 +123,23 @@ public sealed partial class MonitorPanel
             throw new InvalidDataException("保存的界面尺寸无效。");
         await adb.ShellAsync(["wm","size",value.Size], Token);
         await adb.ShellAsync(["wm","density",value.Density], Token);
-        if (await ScaleAsync() != value) throw new IOException("显示器未确认界面尺寸。可点「恢复原尺寸」重试。");
+        var reading = await ScaleAsync();
+        if (!reading.Size.Matches(value.Size) || !reading.Density.Matches(value.Density))
+            throw new IOException("显示器未确认界面尺寸。可点「恢复原尺寸」重试。");
     }
 
     private async Task DeviceToolsAsync()
     {
         Heading("显示器系统界面");
+        try
+        {
+            var reading = await ScaleAsync();
+            ControlRow("当前界面尺寸", Label($"{reading.Size.Effective.Replace("x", " × ")} 像素 · {reading.Density.Effective} DPI"));
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            ControlRow("当前界面尺寸", Label("读取失败，可点「刷新」重试。"));
+        }
         var originalPath = await DeviceFileAsync("ui-scale");
         if (File.Exists(originalPath))
             ToolsList.Children.Add(ActionButton("恢复原尺寸", async () =>
@@ -125,7 +149,7 @@ public sealed partial class MonitorPanel
             }));
         else ConfirmButton("启用 4K 界面", "将显示器内置 Android 界面设为 3840 × 2160、640 DPI。原尺寸会保存在本机。", async () =>
         {
-            var before = await ScaleAsync();
+            var before = (await ScaleAsync()).Overrides;
             JsonFiles.Write(originalPath, before);
             try { await WriteScaleAsync(new("3840x2160","640")); }
             catch
