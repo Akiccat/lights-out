@@ -79,6 +79,7 @@ internal static class PictureSettings
     {
         if (!control.Accepts(value)) throw new ArgumentOutOfRangeException(nameof(value));
         if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
+        if (MonitorLight.IsLightKey(control.Key)) return await MonitorLight.WriteAsync(adb, control, value, token);
         if (ColorGain.Contains(control) && await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) != CustomTemperature.ToString(CultureInfo.InvariantCulture))
             throw new IOException("请先将色温设为自定义，再调节 RGB 增益。");
         if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key) &&

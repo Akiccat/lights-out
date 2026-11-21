@@ -8,7 +8,7 @@ using Microsoft.UI.Xaml.Automation;
 
 namespace LightsOut.App;
 
-internal enum MonitorSection { Connection, Picture, Games, Sources, Remote, Maintenance, Presets }
+internal enum MonitorSection { Connection, Picture, Light, Games, Sources, Remote, Maintenance, Presets }
 
 public sealed partial class MonitorPanel : UserControl, IDisposable
 {
@@ -24,7 +24,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     internal static readonly (MonitorSection Section, string Title)[] Sections =
     [
-        (MonitorSection.Connection, "连接与组件"), (MonitorSection.Picture, "画质"), (MonitorSection.Games, "游戏辅助"),
+        (MonitorSection.Connection, "连接与组件"), (MonitorSection.Picture, "画质"), (MonitorSection.Light, "屏幕灯"),
+        (MonitorSection.Games, "游戏辅助"),
         (MonitorSection.Sources, "输入与声音"), (MonitorSection.Remote, "遥控器"), (MonitorSection.Maintenance, "设备维护"),
         (MonitorSection.Presets, "我的预设")
     ];
@@ -348,7 +349,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         if (!Connected) return;
 
         Notice.Text = $"已连接 · {wirelessModel}";
-        if (page is MonitorSection.Picture or MonitorSection.Games)
+        if (page == MonitorSection.Light)
+        {
+            await LightAsync();
+        }
+        else if (page is MonitorSection.Picture or MonitorSection.Games)
         {
             var fields = page == MonitorSection.Picture ? PictureSettings.Picture : PictureSettings.Game;
             Dictionary<string,int> values;
@@ -388,6 +393,47 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         else if (page == MonitorSection.Sources) await SourcesAsync();
         else if (page == MonitorSection.Remote) Remote();
         else if (page == MonitorSection.Maintenance) await DeviceToolsAsync();
+    }
+
+    private async Task LightAsync()
+    {
+        ScreenLight? light;
+        try { light = await MonitorLight.ReadAsync(adb, Token); }
+        catch (Exception ex) when (ex is IOException or TimeoutException)
+        {
+            ToolsList.Children.Add(Label(ex.Message));
+            return;
+        }
+        if (light is null)
+        {
+            ToolsList.Children.Add(Label("这台电视没有返回屏幕灯设置。"));
+            return;
+        }
+
+        Heading("灯效");
+        Setting(MonitorLight.Mode, light.Mode);
+        if (light.Mode is 0 or 2)
+        {
+            Heading("亮度");
+            Setting(MonitorLight.Illumination, light.Illumination + 1);
+        }
+        if (light.Mode == 0)
+        {
+            Heading("照明色温");
+            Setting(MonitorLight.Temperature, light.Temperature);
+        }
+        if (light.Mode == 2)
+        {
+            Heading("纯色颜色");
+            Setting(MonitorLight.ColorValue, light.Color);
+        }
+        ToolsList.Children.Add(Label(light.Mode switch
+        {
+            1 => "屏幕同色跟随画面取色，只需选择灯效模式。",
+            3 => "七彩梦境按电视内置循环运行。",
+            4 => "关闭后电视会向灯控下发熄灯动作。",
+            _ => "亮度挡位 1 最暗，15 最亮。"
+        }));
     }
 
     private async Task FirmwareReadingsAsync()
@@ -436,7 +482,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         async Task Apply(int value)
         {
             var read = await PictureSettings.WriteAsync(adb, field, value, Token);
-            if (read != value || field.Key is Mode or Temperature or "tv_picture_light_sensor") await RenderAsync();
+            if (read != value || field.Key is Mode or Temperature or "tv_picture_light_sensor" or MonitorLight.ModeKey) await RenderAsync();
             Notice.Text = read == value ? $"{field.Label} · 设置回读 {ChoiceLabel(field, read)}" :
                 $"显示器没有接受所选值。{field.Label}仍为 {ChoiceLabel(field, read)}。";
         }

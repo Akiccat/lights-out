@@ -1,13 +1,13 @@
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot
-$source = Join-Path $project 'src\LightsOut.HdrTool'
-$output = Join-Path $project 'artifacts\monitor\HdrToneTool.jar'
+$source = Join-Path $project 'src\LightsOut.PanelTool'
+$output = Join-Path $project 'artifacts\monitor\PanelTool.jar'
 $sdkRoot = if ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { $env:ANDROID_SDK_ROOT }
 if (!$env:JAVA_HOME -or !$sdkRoot) { throw 'Set JAVA_HOME (JDK 17+) and ANDROID_HOME (Android SDK with platform 36 and build-tools 37.0.0).' }
 $jdk = Join-Path $env:JAVA_HOME 'bin'
 $buildTools = Join-Path $sdkRoot 'build-tools\37.0.0'
 $android = Join-Path $sdkRoot 'platforms\android-36\android.jar'
-$stage = Join-Path $project ('.tools\hdrtool-build-' + [Guid]::NewGuid().ToString('N'))
+$stage = Join-Path $project ('.tools\paneltool-build-' + [Guid]::NewGuid().ToString('N'))
 $classes = Join-Path $stage 'classes'
 $priorOptions = $env:JAVA_TOOL_OPTIONS
 function Invoke-BuildTool($program, [string[]]$arguments) {
@@ -26,6 +26,6 @@ try {
     $env:JAVA_TOOL_OPTIONS = $priorOptions
     if (Test-Path -LiteralPath $stage) {
         $resolved = (Resolve-Path -LiteralPath $stage).Path
-        if ($resolved.StartsWith("$project\.tools\hdrtool-build-", [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+        if ($resolved.StartsWith("$project\.tools\paneltool-build-", [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $resolved -Recurse -Force }
     }
 }
