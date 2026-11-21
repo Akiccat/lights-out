@@ -32,6 +32,8 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title = $"Lights Out · 关灯 · {App.ReleaseVersion}";
+        HeaderVersion.Text = App.ReleaseVersion;
         ConfigureConsole();
         var dpi = DesktopCatalog.WindowDpi(WinRT.Interop.WindowNative.GetWindowHandle(this));
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;

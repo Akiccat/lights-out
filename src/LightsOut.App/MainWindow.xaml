@@ -28,8 +28,10 @@
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="0,0,144,0">
                 <Image x:Name="TitleMark" Width="32" Height="32" AutomationProperties.AccessibilityView="Raw"/>
                 <StackPanel VerticalAlignment="Center" Spacing="2">
-                    <TextBlock Text="LIGHTS OUT"
-                               FontSize="21" CharacterSpacing="65" Foreground="{StaticResource Ink}"/>
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="LIGHTS OUT" FontSize="21" CharacterSpacing="65" Foreground="{StaticResource Ink}"/>
+                        <TextBlock x:Name="HeaderVersion" FontSize="13" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                    </StackPanel>
                     <StackPanel Width="44" HorizontalAlignment="Left" IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
                         <Border Height="2" Background="{StaticResource Brick}"/>
                         <Border Height="2" Background="{StaticResource Orange}"/>
