@@ -5,7 +5,8 @@ using System.Text.Json;
 
 namespace LightsOut.Core;
 
-public sealed record SessionView(string State, bool Ready, bool Paused, bool Shrink, PixelRect Requested, PixelRect? Actual);
+public sealed record SessionView(string State, bool Ready, bool Paused, bool Shrink, PixelRect Requested, PixelRect? Actual,
+    string? RestoreShortcut = null);
 public sealed record ControlReply(bool Success, string Message, SessionView? View = null);
 public sealed record SessionReport(Guid Id, string Reason, OperationResult Recovery);
 

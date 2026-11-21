@@ -101,7 +101,7 @@ internal static class Program
 
     private static void WriteJson<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonFiles.Options));
 
-    private const string Help = """
+    private const string Help = $"""
         Lights Out · 关灯与窗口恢复
 
         displays [--json]          列出显示器物理像素范围与设备标识
@@ -128,7 +128,7 @@ internal static class Program
           --clip                  游戏处于前台时将鼠标限制在客户区
 
         先将游戏设为普通窗口模式，再明确选择 HWND 和 PID。
-        默认 apply 仅调整布局。关灯时可用 Ctrl+Alt+Shift+F10 恢复退出。
+        默认 apply 仅调整布局。关灯时可用 {BlackoutSession.RestoreShortcut} 恢复原窗口并结束会话。
         HDR、VRR、游戏实际渲染尺寸及兼容性由你亲自确认。
         """;
 }

@@ -6,6 +6,8 @@ namespace LightsOut.Windows;
 
 public sealed partial class BlackoutSession : IDisposable
 {
+    public const string RestoreShortcut = "Ctrl+F10";
+    private const uint ModControl = 0x0002, ModNoRepeat = 0x4000, VkF10 = 0x79;
     private const uint Refresh = 0x8001, ChangePause = 0x8002, Shutdown = 0x8003;
     private const nuint RetryTimer = 1;
     private readonly SessionRecord record;
@@ -73,8 +75,8 @@ public sealed partial class BlackoutSession : IDisposable
             receiver = OverlayNative.CreateWindowEx(0x80, wc.ClassName, "", 0x80000000,
                 0, 0, 0, 0, 0, 0, instance, 0);
             DesktopCatalog.Check(receiver != 0, "创建会话窗口");
-            if (!OverlayNative.RegisterHotKey(receiver, 1, 0x4007, 0x79))
-                throw new InvalidOperationException("紧急恢复键 Ctrl+Alt+Shift+F10 被占用，请释放快捷键后再应用。");
+            if (!OverlayNative.RegisterHotKey(receiver, 1, ModControl | ModNoRepeat, VkF10))
+                throw new InvalidOperationException($"恢复快捷键 {RestoreShortcut} 被占用，请释放后再应用。");
             if (!shrink && !OverlayNative.RegisterHotKey(receiver, 2, 0x4007, 0x7a))
                 throw new InvalidOperationException("暂停键 Ctrl+Alt+Shift+F11 被占用，请释放快捷键后再应用。");
             DesktopCatalog.Check(OverlayNative.WTSRegisterSessionNotification(receiver, 0), "订阅锁屏事件");

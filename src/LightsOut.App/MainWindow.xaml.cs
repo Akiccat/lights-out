@@ -178,6 +178,8 @@ public sealed partial class MainWindow : Window
         PauseButton.Content = view?.Paused == true ? "继续关灯" : "暂停关灯";
         RestoreButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
         RestoreButton.Content = pending.HasValue ? "重试恢复" : "恢复窗口";
+        if (view?.RestoreShortcut is { } shortcut && !pending.HasValue)
+            RestoreButton.Content = $"恢复窗口 ({shortcut})";
         RestoreButton.IsEnabled = PauseButton.IsEnabled = !busy;
         if (idle && !busy) Status.Text = inputError ?? (Game == null ? "请选择游戏窗口" : "可以应用布局");
     }

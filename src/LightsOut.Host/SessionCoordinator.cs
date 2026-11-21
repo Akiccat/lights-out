@@ -46,7 +46,8 @@ internal static class SessionCoordinator
             }
             else if (command != "GetStatus") return new(false, "未知会话操作。");
             return new(true, "", new(current?.State ?? (result == null ? "正在应用" : "窗口布局已应用"),
-                result?.Success == true, current?.Paused == true, shrink, layout.ClientArea, result?.ActualClientArea));
+                result?.Success == true, current?.Paused == true, shrink, layout.ClientArea, result?.ActualClientArea,
+                current != null && result?.Success == true ? BlackoutSession.RestoreShortcut : null));
         }
         var controlTask = ServeControlAsync(active, stop, recovered.Task, Control, lifetime.Token);
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.TrySetResult(); };

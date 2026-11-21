@@ -66,7 +66,7 @@ public sealed partial class BlackoutSession
                 TrayNative.AppendMenuW(menu, activated ? 0u : 1u, 2, paused ? "继续关灯" : "暂停关灯");
                 TrayNative.AppendMenuW(menu, 0x800, 0, "");
             }
-            TrayNative.AppendMenuW(menu, 0, 3, "恢复并退出");
+            TrayNative.AppendMenuW(menu, 0, 3, $"恢复并退出\t{RestoreShortcut}");
             TrayNative.GetCursorPos(out var point);
             TrayNative.SetForegroundWindow(receiver);
             Reconcile(); // The global foreground hook skips this process's own tray window.
