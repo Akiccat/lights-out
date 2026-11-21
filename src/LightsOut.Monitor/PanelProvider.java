@@ -15,11 +15,12 @@ public final class PanelProvider extends ContentProvider {
         Bundle result = new Bundle();
         if ("version".equals(method)) {
             result.putInt("protocol", 1);
+            result.putInt("picture", 1);
             return result;
         }
         // Run SDK calls under the ordinary companion application's identity.
         long caller = Binder.clearCallingIdentity();
-        try { return PanelControl.call(getContext(), method); }
+        try { return PanelControl.call(getContext(), method, key); }
         catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
             result.putString("error", cause.getClass().getSimpleName());

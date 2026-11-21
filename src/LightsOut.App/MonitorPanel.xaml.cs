@@ -401,7 +401,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 }
                 Group("画面与亮度", "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming");
                 Group("色彩", "picture_color_temperature", "picture_saturation", "picture_hue");
-                if (values.TryGetValue("picture_color_temperature", out var temperature) && temperature == 3)
+                if (values.TryGetValue("picture_color_temperature", out var temperature) && temperature == PictureSettings.CustomTemperature)
                 {
                     var gains = await PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, Token);
                     foreach (var field in PictureSettings.ColorGain)
@@ -432,6 +432,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         try { capabilities = await MonitorCompanion.ReadAsync(adb, Token); }
         catch (FileNotFoundException)
         {
+            ControlRow("HDR 色调映射", Label("安装电视端组件后可检测当前输入支持的选项。"));
             ToolsList.Children.Add(ActionButton("管理电视端组件", async () =>
             {
                 Section.SelectedIndex = CompanionPage;
@@ -445,9 +446,24 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             return;
         }
 
+        Heading("HDR");
+        if (capabilities.GetValueOrDefault("picture") != 1)
+        {
+            ToolsList.Children.Add(Label("将电视端组件更新至 1.2 可读取并调节 HDR 色调映射。"));
+            ToolsList.Children.Add(ActionButton("管理电视端组件", async () => { Section.SelectedIndex = CompanionPage; await RenderAsync(); }));
+        }
+        else if (capabilities.TryGetValue("hdr", out var mapping))
+        {
+            var control = PictureSettings.HdrTone;
+            if (capabilities.GetValueOrDefault("hgig") != 1)
+                control = control with { Choices = control.Choices!.Where(c => c.Value != 0).ToArray() };
+            if (capabilities.GetValueOrDefault("hdrWritable") == 1 && control.Accepts(mapping)) Setting(control, mapping);
+            else ControlRow(control.Label, Label(mapping switch { 6 => "ST 2084", 7 => "HLG", _ => ChoiceLabel(control, mapping) }));
+        }
+        else ControlRow("HDR 色调映射", Label(capabilities.TryGetValue("hdrActive", out var active) && active == 0
+            ? "当前画面模式未启用 HDR 映射" : "当前固件未返回可用的映射档位"));
         var status = new List<string>();
         if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
-        if (capabilities.TryGetValue("hdr", out int hdr)) status.Add($"HDR 色调映射 · 档位 {hdr}");
         if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");
         if (status.Count > 0)
         {

@@ -9,13 +9,17 @@ internal sealed record PictureControl(string Label, string Key, int Min, int Max
 
 internal static class PictureSettings
 {
+    // These are the stored MTK color-temperature IDs, not Xiaomi's menu indices.
+    internal const int CustomTemperature = 0;
+    internal static readonly PictureControl HdrTone = new("HDR 色调映射", "settings_display_hdr_color_tone", 0, 3,
+        [(0, "HGiG"), (1, "层次"), (2, "动态"), (3, "明亮")]);
     public static readonly PictureControl[] Picture =
     [
         new("画面模式", "picture_mode", 0, 0, [(14,"标准"), (10,"游戏"), (9,"电影")]),
         new("背光", "picture_backlight", 0, 100, RequireObserver: true),
         new("环境光感应", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true),
         new("分区控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
-        new("色温", "picture_color_temperature", 0, 8, [(1,"标准"),(0,"冷"),(2,"暖"),(8,"原色"),(3,"自定义")], true),
+        new("色温", "picture_color_temperature", 0, 6, [(2,"标准"),(1,"冷"),(3,"暖"),(6,"原色"),(CustomTemperature,"自定义")], true),
         new("运动补偿", "tv_picture_advance_video_mjc_effect", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
         new("黑色级别", "picture_brightness", 0, 100), new("对比度", "picture_contrast", 0, 100),
         new("饱和度", "picture_saturation", 0, 100), new("色调", "picture_hue", 0, 100),
@@ -40,12 +44,24 @@ internal static class PictureSettings
 
     public static async Task<Dictionary<string, int>> ReadAsync(MonitorAdb adb, PictureControl[] fields, CancellationToken token)
     {
+        var values = new Dictionary<string, int>();
+        if (fields.Any(f => f.Key == HdrTone.Key))
+        {
+            fields = fields.Where(f => f.Key != HdrTone.Key).ToArray();
+            try
+            {
+                var data = await MonitorCompanion.ReadAsync(adb, token);
+                if (data.GetValueOrDefault("hdrWritable") == 1 && data.TryGetValue("hdr", out int hdr) &&
+                    HdrTone.Accepts(hdr) && (hdr != 0 || data.GetValueOrDefault("hgig") == 1)) values[HdrTone.Key] = hdr;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException) { /* Continue with the other picture settings. */ }
+        }
         if (fields.Any(f => f.RequireObserver))
         {
             var watched = await adb.ObservedSettingsAsync(token);
             fields = fields.Where(f => !f.RequireObserver || watched.Contains(f.Key)).ToArray();
         }
-        if (fields.Length == 0) return [];
+        if (fields.Length == 0) return values;
         // Limit reads to the display fields on this page.
         var args = new List<string>();
         foreach (var field in fields)
@@ -54,7 +70,6 @@ internal static class PictureSettings
             args.AddRange(["settings", "get", "global", field.Key]);
         }
         var lines = (await adb.ShellAsync(args.ToArray(), token)).Split('\n');
-        var values = new Dictionary<string, int>();
         if (lines.Length == fields.Length)
             for (int i = 0; i < fields.Length; i++)
                 if (int.TryParse(lines[i].Trim(), CultureInfo.InvariantCulture, out var value)) values[fields[i].Key] = value;
@@ -64,7 +79,8 @@ internal static class PictureSettings
     public static async Task<int> WriteAsync(MonitorAdb adb, PictureControl control, int value, CancellationToken token)
     {
         if (!control.Accepts(value)) throw new ArgumentOutOfRangeException(nameof(value));
-        if (ColorGain.Contains(control) && await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) != "3")
+        if (control.Key == HdrTone.Key) return await MonitorCompanion.SetHdrAsync(adb, value, token);
+        if (ColorGain.Contains(control) && await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) != CustomTemperature.ToString(CultureInfo.InvariantCulture))
             throw new IOException("请先将色温设为自定义，再调节 RGB 增益。");
         if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key) &&
             !(control.AllowFirstSelection && (await adb.ObservedSettingsAsync(token)).Contains(control.Key)))

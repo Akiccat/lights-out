@@ -31,9 +31,21 @@ internal static class MonitorCompanion
         return await CallAsync(adb, "read", token);
     }
 
-    private static async Task<Dictionary<string, int>> CallAsync(MonitorAdb adb, string method, CancellationToken token)
+    internal static async Task<int> SetHdrAsync(MonitorAdb adb, int value, CancellationToken token)
     {
-        var raw = await adb.ShellAsync(["content", "call", "--uri", Uri, "--method", method], token);
+        var result = await CallAsync(adb, "setHdr", token, value);
+        if (!result.TryGetValue("hdr", out int actual) || actual != value)
+            throw new IOException("电视未确认 HDR 色调映射已切换，请刷新后查看。");
+        // The native menu also remembers the confirmed Xiaomi menu ID in this key.
+        await adb.ShellAsync(["settings", "put", "global", PictureSettings.HdrTone.Key, actual.ToString(CultureInfo.InvariantCulture)], token);
+        return actual;
+    }
+
+    private static async Task<Dictionary<string, int>> CallAsync(MonitorAdb adb, string method, CancellationToken token, int? argument = null)
+    {
+        string[] args = ["content", "call", "--uri", Uri, "--method", method];
+        if (argument.HasValue) args = [.. args, "--arg", argument.Value.ToString(CultureInfo.InvariantCulture)];
+        var raw = await adb.ShellAsync(args, token);
         const string prefix = "Result: Bundle[{";
         if (raw == "Result: Bundle[{}]") return [];
         if (!raw.StartsWith(prefix, StringComparison.Ordinal) || !raw.EndsWith("}]", StringComparison.Ordinal))

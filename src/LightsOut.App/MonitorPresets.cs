@@ -16,7 +16,7 @@ public sealed partial class MonitorPanel
     private const string Temperature = "picture_color_temperature", Mode = "picture_mode";
     private static readonly (Area Area, string Title)[] PresetGroups =
         [(Area.Picture, "画质"), (Area.Games, "游戏辅助"), (Area.Sound, "媒体音量")];
-    private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game];
+    private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game, PictureSettings.HdrTone];
     private static readonly Dictionary<string, PictureControl> KnownFields = WirelessFields.ToDictionary(f => f.Key);
     private string? selectedPreset;
 
@@ -40,7 +40,7 @@ public sealed partial class MonitorPanel
     }
 
     private static bool IncludedInMode(string key, PresetValues values) =>
-        !PictureSettings.ColorGain.Any(f => f.Key == key) || values.GetValueOrDefault(Temperature, -1) == 3;
+        !PictureSettings.ColorGain.Any(f => f.Key == key) || values.GetValueOrDefault(Temperature, -1) == PictureSettings.CustomTemperature;
 
     private async Task<PresetValues> SnapshotAsync(Area areas)
     {
@@ -55,7 +55,7 @@ public sealed partial class MonitorPanel
         }
 
         var fields = new List<PictureControl>();
-        if (areas.HasFlag(Area.Picture)) { fields.AddRange(PictureSettings.Picture); fields.AddRange(PictureSettings.ColorGain); }
+        if (areas.HasFlag(Area.Picture)) { fields.AddRange(PictureSettings.Picture); fields.AddRange(PictureSettings.ColorGain); fields.Add(PictureSettings.HdrTone); }
         if (areas.HasFlag(Area.Games)) fields.AddRange(PictureSettings.Game);
         var raw = await PictureSettings.ReadAsync(adb, fields.ToArray(), Token);
         foreach (var field in fields)
@@ -314,10 +314,11 @@ public sealed partial class MonitorPanel
                 {
                     var read = await PictureSettings.ReadAsync(adb, [field], Token);
                     if (read.TryGetValue(field.Key, out var value) && value == gain) continue;
-                    await WriteField(colorTemp, 3);
+                    await WriteField(colorTemp, PictureSettings.CustomTemperature);
                     await WriteField(field, gain);
                 }
             if (target.TryGetValue(Temperature, out int finalTemperature)) await WriteField(colorTemp, finalTemperature);
+            if (target.TryGetValue(PictureSettings.HdrTone.Key, out int mapping)) await WriteField(PictureSettings.HdrTone, mapping);
             if (target.TryGetValue(Volume, out var level)) await WriteVolumeAsync(level);
         }
         var readback = await SnapshotAsync(AreasOf(target));
