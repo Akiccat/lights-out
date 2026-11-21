@@ -214,7 +214,7 @@ public sealed partial class MonitorPanel
         try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("ADB 保活");
-        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.9。"));
+        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.11。"));
         try
         {
             var status = await MonitorCompanion.GuardianAsync(adb, false, Token);

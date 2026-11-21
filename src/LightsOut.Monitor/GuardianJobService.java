@@ -12,12 +12,17 @@ import android.app.job.JobService;
  */
 public final class GuardianJobService extends JobService {
     private static final String TAG = "LightsOutGuardian";
+    /** Anything inside this window after boot is treated as the restart case. */
+    private static final long BOOT_WINDOW = 15 * 60 * 1000;
 
     @Override public boolean onStartJob(JobParameters parameters) {
         android.util.Log.i(TAG, "job started, adbd=" + (AdbKeepAlive.listening() ? "up" : "down"));
+        final boolean afterRestart = android.os.SystemClock.elapsedRealtime() < BOOT_WINDOW;
         new Thread(() -> {
             try {
-                if (!AdbKeepAlive.listening()) AdbKeepAlive.restore(this);
+                // Right after a restart the port is always missing, so there is nothing to check.
+                if (afterRestart) AdbKeepAlive.restore(this);
+                else AdbKeepAlive.ensure(this);
             } catch (Throwable ignored) {
                 // A job that throws would be marked failed; the periodic run will try again.
             } finally {

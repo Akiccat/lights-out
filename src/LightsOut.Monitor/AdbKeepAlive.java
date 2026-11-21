@@ -63,7 +63,10 @@ final class AdbKeepAlive {
         }
     }
 
-    /** Re-applies the wireless ADB state and records what happened. */
+    /**
+     * A restart always leaves adbd without its network port, so the boot path restores without
+     * asking: there is nothing listening to preserve, and a check here could only skip the work.
+     */
     static String restore(Context context) {
         String switches = flip(context);
         boolean up = waitFor(4000);
@@ -73,6 +76,11 @@ final class AdbKeepAlive {
         String result = "switches=" + switches + " tvservice=" + service + " adbd=" + (up ? "up" : "down");
         remember(context, result);
         return result;
+    }
+
+    /** Periodic path: leaves a working daemon alone and only restores when the port is free. */
+    static void ensure(Context context) {
+        if (!listening()) restore(context);
     }
 
     /**

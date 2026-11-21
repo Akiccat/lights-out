@@ -17,6 +17,7 @@ import android.os.SystemClock;
 public final class GuardianReceiver extends BroadcastReceiver {
     private static final String ACTION_CHECK = "lightsout.monitor.GUARDIAN_CHECK";
     private static final long FIRST_CHECK = 20_000;
+    private static final long SETTLED_CHECK = 5_000;
     private static final long ALARM_INTERVAL = 30 * 60 * 1000;
     /** The job is the path that survives a restart, so it retries more often. */
     private static final long JOB_INTERVAL = 15 * 60 * 1000;
@@ -26,14 +27,21 @@ public final class GuardianReceiver extends BroadcastReceiver {
         final PendingResult pending = goAsync();
         final String action = intent == null || intent.getAction() == null ? "" : intent.getAction();
         final Context app = context.getApplicationContext();
+        android.util.Log.i("LightsOutGuardian", "receiver: " + action);
         new Thread(() -> {
             try {
                 schedule(app);
-                // Give the rest of the system a moment before touching the daemon.
+                // Give the rest of the system a moment before touching the daemon. The boot
+                // broadcast arrives before the network is ready; the later ones do not.
                 if (Intent.ACTION_BOOT_COMPLETED.equals(action) || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)) {
                     try { Thread.sleep(FIRST_CHECK); } catch (InterruptedException ignored) { }
+                } else if (!ACTION_CHECK.equals(action)) {
+                    try { Thread.sleep(SETTLED_CHECK); } catch (InterruptedException ignored) { }
                 }
-                if (!AdbKeepAlive.listening()) AdbKeepAlive.restore(app);
+                boolean restart = Intent.ACTION_BOOT_COMPLETED.equals(action)
+                        || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action);
+                if (restart) AdbKeepAlive.restore(app);
+                else AdbKeepAlive.ensure(app);
             } catch (Throwable ignored) {
                 // A guardian that throws would be disabled by the system; stay quiet.
             } finally {

@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="10" android:versionName="1.9">
+          package="lightsout.monitor" android:versionCode="12" android:versionName="1.11">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -19,6 +19,12 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
                 <action android:name="miui.intent.action.BOOT_COMPLETED"/>
                 <action android:name="mitv.action.STR_BOOT_COMPLETED"/>
+                <!-- These fire as the system settles after a restart and are delivered to
+                     manifest receivers; they give the check another chance to run early. -->
+                <action android:name="android.intent.action.TIME_SET"/>
+                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                <action android:name="android.intent.action.LOCALE_CHANGED"/>
+                <action android:name="android.intent.action.USER_UNLOCKED"/>
             </intent-filter>
         </receiver>
         <service android:name=".GuardianJobService" android:exported="true"
