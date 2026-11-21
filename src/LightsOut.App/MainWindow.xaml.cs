@@ -26,6 +26,7 @@ public sealed partial class MainWindow : Window
     private LayoutRequest? request;
     private string? inputError;
     private Alignment alignment;
+    private RelativePosition? freePosition;
 
     public MainWindow()
     {
@@ -47,7 +48,7 @@ public sealed partial class MainWindow : Window
                 HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 28,
                 Padding = new Thickness(3, 2, 3, 2), CornerRadius = new CornerRadius(14), FontSize = 13 };
             Grid.SetColumn(button, i % 3); Grid.SetRow(button, i / 3);
-            button.Click += (_, _) => { alignment = (Alignment)button.Tag; Preview(); };
+            button.Click += (_, _) => { alignment = (Alignment)button.Tag; freePosition = null; Preview(); };
             AlignmentGrid.Children.Add(button);
             positions[i] = button;
         }
@@ -124,7 +125,8 @@ public sealed partial class MainWindow : Window
     private void Preview()
     {
         if (!initialized || editing) return;
-        for (var i = 0; i < positions.Length; i++) positions[i].IsChecked = i == (int)alignment;
+        EndPreviewDrag();
+        UpdateAlignmentButtons();
         request = null;
         try
         {
@@ -138,15 +140,9 @@ public sealed partial class MainWindow : Window
             PanelCanvas.Width = monitor.Bounds.Width * scale; PanelCanvas.Height = monitor.Bounds.Height * scale;
             GameArea.Visibility = Visibility.Visible;
             GameArea.Width = size.Width * scale; GameArea.Height = size.Height * scale;
-            Canvas.SetLeft(GameArea, (size.X - monitor.Bounds.X) * scale);
-            Canvas.SetTop(GameArea, (size.Y - monitor.Bounds.Y) * scale);
-            UpdateScan(size);
+            PlacePreview(monitor.Bounds, plan, scale);
             RequestSize.Text = $"{size.Width} × {size.Height} px";
             Dimensions.Text = $"{plan.AspectLabel}  ·  约 {plan.EstimatedDiagonalInches:F1} 英寸  ·  {plan.EstimatedWidthCm:F1} × {plan.EstimatedHeightCm:F1} cm";
-            var cmPerPixel = plan.EstimatedWidthCm / size.Width;
-            var bounds = monitor.Bounds;
-            BlackMargins.Text = $"黑边（cm）  上 {(size.Y - bounds.Y) * cmPerPixel:0.#}  ·  下 {(bounds.Bottom - size.Bottom) * cmPerPixel:0.#}" +
-                $"  ·  左 {(size.X - bounds.X) * cmPerPixel:0.#}  ·  右 {(bounds.Right - size.Right) * cmPerPixel:0.#}";
             preferences.Panels[monitor.DeviceId] = inches;
             request = candidate;
             inputError = null;
@@ -166,6 +162,10 @@ public sealed partial class MainWindow : Window
     {
         var idle = active == null && !pending.HasValue;
         var editable = idle && !busy;
+        var canDrag = editable && request != null && (GameArea.Width < PanelCanvas.Width || GameArea.Height < PanelCanvas.Height);
+        if (!canDrag) EndPreviewDrag();
+        PanelCanvas.IsHitTestVisible = canDrag;
+        DragHint.Visibility = canDrag ? Visibility.Visible : Visibility.Collapsed;
         Games.IsEnabled = Displays.IsEnabled = RefreshButton.IsEnabled = PresetGroups.IsEnabled = Presets.IsEnabled = editable;
         WidthInput.IsEnabled = HeightInput.IsEnabled = Diagonal.IsEnabled = Clip.IsEnabled = editable;
         SizeMode.IsEnabled = TargetInches.IsEnabled = RatioChoice.IsEnabled = RatioText.IsEnabled = editable;

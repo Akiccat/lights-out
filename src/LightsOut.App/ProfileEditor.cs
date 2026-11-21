@@ -105,6 +105,7 @@ public sealed partial class MainWindow
             WidthInput.Text = profile.Width.ToString();
             HeightInput.Text = profile.Height.ToString();
             alignment = profile.Alignment;
+            freePosition = profile.Position;
             Clip.IsChecked = profile.Clip;
         }
         finally { editing = false; }
@@ -212,13 +213,13 @@ public sealed partial class MainWindow
         int w = 0, h = 0;
         if (mode == Preset.Custom && (!int.TryParse(WidthInput.Text, out w) || !int.TryParse(HeightInput.Text, out h)))
             throw new ArgumentException("宽度和高度需要填写正整数。");
-        return new(mode, alignment, w, h, panelInches, inches, ratio);
+        return new(mode, alignment, w, h, panelInches, inches, ratio, freePosition);
     }
 
     private SizeProfile EditedProfile(LayoutRequest layout)
     {
         var profile = SelectedProfile;
-        return profile with { Mode = layout.Preset, Ratio = layout.Ratio?.ToString(), Alignment = alignment,
+        return profile with { Mode = layout.Preset, Ratio = layout.Ratio?.ToString(), Alignment = layout.Alignment, Position = layout.Position,
             Inches = layout.Preset == Preset.Diagonal ? layout.TargetDiagonalInches : profile.Inches,
             Width = layout.Preset == Preset.Custom ? layout.Width!.Value : profile.Width,
             Height = layout.Preset == Preset.Custom ? layout.Height!.Value : profile.Height, Clip = Clip.IsChecked == true };

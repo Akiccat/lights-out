@@ -57,6 +57,8 @@ Set-Location E:\DshProject\lights-out\artifacts\host
 
 九种对齐：`top-left`、`top`、`top-right`、`left`、`center`、`right`、`bottom-left`、`bottom`、`bottom-right`。所有布局按客户区物理像素计算。
 
+自由定位时，将 `--align` 替换为 `--position-x 0.25 --position-y 0.75`。两个参数均为 0 到 1，表示画面在水平和垂直可移动范围内的相对位置。本例将左边距设为水平余量的 25%，上边距设为垂直余量的 75%。
+
 ## 应用与正常恢复
 
 先在游戏中选择普通窗口模式，并保持窗口可见、非最小化。下面的 HWND 和 PID 是占位示例，必须替换为你刚才选择的窗口：

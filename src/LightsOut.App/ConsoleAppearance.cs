@@ -90,7 +90,7 @@ public sealed partial class MainWindow
     {
         if (lastScanArea == area) return;
         lastScanArea = area;
-        if (ConsoleRoot.IsLoaded && systemUi.AnimationsEnabled) SweepPreview();
+        if (dragPointer == null && ConsoleRoot.IsLoaded && systemUi.AnimationsEnabled) SweepPreview();
     }
 
     private void SweepPreview()

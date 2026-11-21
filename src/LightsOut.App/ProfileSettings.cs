@@ -6,7 +6,8 @@ namespace LightsOut.App;
 
 internal sealed record SizeProfile(string Id, Preset Mode, string Name = "", double Inches = 24,
     int Width = 2560, int Height = 1440, string? Ratio = null, Alignment Alignment = Alignment.Center, bool Clip = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntroducedIn = 0)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntroducedIn = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] RelativePosition? Position = null)
 {
     internal Preset Category => Mode == Preset.ExactFit ? Preset.Fit : Mode;
 
@@ -27,10 +28,11 @@ internal sealed record SizeProfile(string Id, Preset Mode, string Name = "", dou
             !double.IsFinite(Inches) || Inches <= 0 || (Ratio is null && Mode != Preset.Custom))
             throw new InvalidDataException("尺寸预设的参数无效。");
         if (Ratio != null) AspectRatio.Parse(Ratio);
+        Position?.Validate();
     }
 
     internal LayoutRequest Layout(double panelInches) =>
-        new(Mode, Alignment, Width, Height, panelInches, Inches, Ratio == null ? null : AspectRatio.Parse(Ratio));
+        new(Mode, Alignment, Width, Height, panelInches, Inches, Ratio == null ? null : AspectRatio.Parse(Ratio), Position);
 }
 
 internal sealed record ProfileSettings(int Version, string SelectedId, List<SizeProfile> Profiles,

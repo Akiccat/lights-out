@@ -241,24 +241,7 @@ static class RenderCrt
 
     static Sample Chassis(double x, double y)
     {
-        Sample sample = new Sample(new Rgb(54, 49, 40), .22 * Gauss((x - 240) / 115) * Gauss((y - 312.7) / 2.2));
-        // Short tilt joint in the cabinet's shadow, and a cast ABS foot.
-        double neck = RoundBox(x, y, 240, 288, 90, 14, 7);
-        if (neck < .4)
-        {
-            double shade = .46 + .36 * Ease(284, 301, y) + .07 * Gauss((x - 178) / 31);
-            shade -= .07 * Ease(55, 89, Math.Abs(x - 240));
-            sample.Over(Ivory * shade, 1 - Ease(-.18, .18, neck));
-        }
-
-        double foot = RoundBox(x, y, 240, 306, 132 - 8 * (1 - Ease(299, 310, y)), 7.3, 5.6);
-        if (foot < .4)
-        {
-            double shade = .85 + .21 * Gauss((y - 301) / 2.1) - .22 * Ease(306, 314, y);
-            shade -= .06 * Ease(105, 132, Math.Abs(x - 240));
-            shade -= .22 * Gauss((x - 240) / 85) * Gauss((y - 299) / 2);
-            sample.Over(Ivory * (shade + .022 * (Noise(3 * x, 3 * y) - .5)), 1 - Ease(-.18, .18, foot));
-        }
+        Sample sample = new Sample();
 
         double edge = CabinetEdge(x, y);
         if (edge < .4)
@@ -432,7 +415,7 @@ static class RenderCrt
 
     static void Main(string[] args)
     {
-        Save(Path.Combine(args[0], "CrtChassis.png"), 1440, 948, (x, y) => Chassis((x + .5) / 3, (y + .5) / 3));
+        Save(Path.Combine(args[0], "CrtChassis.png"), 1440, 873, (x, y) => Chassis((x + .5) / 3, (y + .5) / 3));
         SavePhosphor(Path.Combine(args[0], "CrtPhosphor.png"));
     }
 }

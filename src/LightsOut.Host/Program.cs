@@ -119,6 +119,7 @@ internal static class Program
           --display DEVICE        displays 输出的设备名称；默认主屏
           --width N --height N    custom 必填，物理客户区像素
           --align top-left|top|top-right|left|center|right|bottom-left|bottom|bottom-right
+          --position-x X --position-y Y   自由定位，两个值均为 0 到 1，左上角为原点
           --panel-inches N        面板对角线校准，默认 31.5
           --target-inches N       diagonal 的目标对角线，默认 24
           --started TICKS         apply 可选：核对 windows 输出的进程启动标记

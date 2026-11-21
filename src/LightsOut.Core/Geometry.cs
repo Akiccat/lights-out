@@ -21,6 +21,16 @@ public enum Alignment
 
 public enum Preset { Overwatch, Ff14, Custom, Diagonal, Fit, ExactFit }
 
+// Fractions of the distance the client can travel inside the target display.
+public readonly record struct RelativePosition(double X, double Y)
+{
+    public void Validate()
+    {
+        if (!(X is >= 0 and <= 1 && Y is >= 0 and <= 1))
+            throw new ArgumentException("画面位置必须在可移动范围内（0 到 1）。");
+    }
+}
+
 public readonly record struct AspectRatio(int Width, int Height)
 {
     public static AspectRatio Parse(string text)
@@ -51,7 +61,8 @@ public sealed record LayoutRequest(
     int? Height = null,
     double PanelDiagonalInches = 31.5,
     double TargetDiagonalInches = 24,
-    AspectRatio? Ratio = null);
+    AspectRatio? Ratio = null,
+    RelativePosition? Position = null);
 
 public sealed record LayoutPlan(PixelRect ClientArea, double EstimatedDiagonalInches,
     double EstimatedWidthCm, double EstimatedHeightCm, string AspectLabel);
@@ -118,18 +129,18 @@ public static class LayoutCalculator
         if (size.Width <= 0 || size.Height <= 0 || size.Width > monitor.Width || size.Height > monitor.Height)
             throw new ArgumentException($"请求 {size.Width}×{size.Height} 超出显示器 {monitor.Width}×{monitor.Height} 或不是正整数；不会自动缩小。");
 
-        var column = (int)request.Alignment % 3;
-        var row = (int)request.Alignment / 3;
-        var x = checked(monitor.X + Offset(monitor.Width - size.Width, column));
-        var y = checked(monitor.Y + Offset(monitor.Height - size.Height, row));
+        request.Position?.Validate();
+        var x = checked(monitor.X + Offset(monitor.Width - size.Width, (int)request.Alignment % 3, request.Position?.X));
+        var y = checked(monitor.Y + Offset(monitor.Height - size.Height, (int)request.Alignment / 3, request.Position?.Y));
         var diagonal = Math.Sqrt((double)size.Width * size.Width + (double)size.Height * size.Height) / pixelsPerInch;
         return new LayoutPlan(new PixelRect(x, y, size.Width, size.Height), diagonal,
             size.Width / pixelsPerInch * 2.54, size.Height / pixelsPerInch * 2.54, aspect);
     }
 
-    private static int Offset(int remainder, int position) => position switch
+    private static int Offset(int remainder, int alignment, double? fraction) => fraction.HasValue
+        ? (int)Math.Round(remainder * fraction.Value, MidpointRounding.AwayFromZero) : alignment switch
     {
         0 => 0, 1 => remainder / 2, 2 => remainder,
-        _ => throw new ArgumentOutOfRangeException(nameof(position))
+        _ => throw new ArgumentOutOfRangeException(nameof(alignment))
     };
 }

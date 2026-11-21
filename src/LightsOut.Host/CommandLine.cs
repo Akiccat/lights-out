@@ -22,7 +22,7 @@ internal sealed class CommandLine
                 : throw new ArgumentException($"--{key} 缺少参数值。");
             if (!values.TryAdd(key, value)) throw new ArgumentException($"重复参数：--{key}");
         }
-        string[] layout = ["display", "preset", "width", "height", "align", "panel-inches", "target-inches", "ratio"];
+        string[] layout = ["display", "preset", "width", "height", "align", "position-x", "position-y", "panel-inches", "target-inches", "ratio"];
         string[] allowed = Command switch
         {
             "help" or "--help" or "-h" or "restore" or "status" => [],
@@ -86,9 +86,16 @@ internal sealed class CommandLine
             "bottom-left" => Alignment.BottomLeft, "bottom" => Alignment.Bottom, "bottom-right" => Alignment.BottomRight,
             _ => throw new ArgumentException("对齐只支持 top-left/top/top-right/left/center/right/bottom-left/bottom/bottom-right。")
         };
+        RelativePosition? position = null;
+        if (Has("position-x") || Has("position-y"))
+        {
+            if (Has("align") || !Has("position-x") || !Has("position-y"))
+                throw new ArgumentException("自由定位需要同时指定 --position-x 和 --position-y，并省略 --align。");
+            position = new RelativePosition(Number("position-x", 0), Number("position-y", 0));
+        }
         return new LayoutRequest(preset, alignment, Has("width") ? Integer("width") : null,
             Has("height") ? Integer("height") : null, Number("panel-inches", 31.5), Number("target-inches", 24),
-            Has("ratio") ? AspectRatio.Parse(Require("ratio")) : null);
+            Has("ratio") ? AspectRatio.Parse(Require("ratio")) : null, position);
     }
 
     private double Number(string name, double fallback) => !Has(name) ? fallback

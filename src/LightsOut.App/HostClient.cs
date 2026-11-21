@@ -39,7 +39,12 @@ internal static class HostClient
         var args = new List<string> { "__ui", token, "apply", "--windowed", "--blackout", "--hwnd", $"0x{id.Handle:X}",
             "--pid", id.ProcessId.ToString(CultureInfo.InvariantCulture), "--started", id.ProcessStartUtcTicks.ToString(CultureInfo.InvariantCulture),
             "--display", display.DeviceName, "--preset", layout.Preset.ToString().ToLowerInvariant(),
-            "--align", alignments[(int)layout.Alignment], "--panel-inches", layout.PanelDiagonalInches.ToString("R", CultureInfo.InvariantCulture) };
+            "--panel-inches", layout.PanelDiagonalInches.ToString("R", CultureInfo.InvariantCulture) };
+        if (layout.Position is { } position)
+            args.AddRange(["--position-x", position.X.ToString("R", CultureInfo.InvariantCulture),
+                "--position-y", position.Y.ToString("R", CultureInfo.InvariantCulture)]);
+        else
+            args.AddRange(["--align", alignments[(int)layout.Alignment]]);
         if (layout.Preset == Preset.Custom)
             args.AddRange(["--width", layout.Width!.Value.ToString(CultureInfo.InvariantCulture), "--height", layout.Height!.Value.ToString(CultureInfo.InvariantCulture)]);
         if (layout.Preset is Preset.Diagonal or Preset.Overwatch)

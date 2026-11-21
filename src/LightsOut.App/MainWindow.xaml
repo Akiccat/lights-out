@@ -147,25 +147,33 @@
                     <Grid x:Name="PreviewPlate">
                         <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}" Shoulder="43"/>
                         <StackPanel Padding="20,15,20,16" Spacing="8">
-                            <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
-                            <Viewbox Stretch="Uniform" MaxHeight="336">
-                                <Canvas x:Name="CrtMonitor" Width="480" Height="316" IsHitTestVisible="False">
-                                    <Image x:Name="ChassisImage" Width="480" Height="316" Stretch="Fill"
+                            <Grid ColumnSpacing="8">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
+                                <TextBlock x:Name="DragHint" Grid.Column="1" Text="拖动绿色区域调整位置" FontSize="12"
+                                           HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                            </Grid>
+                            <Viewbox Stretch="Uniform" MaxHeight="309">
+                                <Canvas Width="480" Height="291">
+                                    <Image x:Name="ChassisImage" Width="480" Height="291" Stretch="Fill" IsHitTestVisible="False"
                                            AutomationProperties.AccessibilityView="Raw"/>
                                     <!-- Keep the physical monitor and game rectangles on one uniform scale inside the glass. -->
                                     <Grid Canvas.Left="29" Canvas.Top="17" Width="422" Height="234">
                                         <Viewbox Stretch="Uniform" HorizontalAlignment="Center" VerticalAlignment="Center">
-                                            <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#44040A07">
+                                            <Canvas x:Name="PanelCanvas" Width="320" Height="180" Background="#44040A07"
+                                                   PointerMoved="PreviewPointerMoved" PointerReleased="PreviewPointerReleased"
+                                                   PointerCanceled="PreviewPointerCanceled" PointerCaptureLost="PreviewCaptureLost">
                                                 <Border Width="{Binding Width, ElementName=PanelCanvas}" Height="{Binding Height, ElementName=PanelCanvas}"
                                                         BorderBrush="#624F675C" BorderThickness=".8"/>
-                                                <Border x:Name="GameArea" BorderBrush="#AD8CAD94" BorderThickness=".8">
+                                                <Border x:Name="GameArea" BorderBrush="#AD8CAD94" BorderThickness=".8"
+                                                        ManipulationMode="None" PointerPressed="PreviewPointerPressed">
                                                     <Border.Background>
                                                         <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
                                                             <GradientStop Offset="0" Color="#76405D4B"/>
                                                             <GradientStop Offset="1" Color="#70283E32"/>
                                                         </LinearGradientBrush>
                                                     </Border.Background>
-                                                    <Grid>
+                                                    <Grid IsHitTestVisible="False">
                                                         <Image x:Name="PhosphorImage" Stretch="Uniform" AutomationProperties.AccessibilityView="Raw"/>
                                                         <Border x:Name="ScanLine" Height="1.5" VerticalAlignment="Top" Background="#C1DDB1" Opacity="0">
                                                             <Border.RenderTransform><TranslateTransform/></Border.RenderTransform>
