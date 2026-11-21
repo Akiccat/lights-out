@@ -179,6 +179,10 @@ internal sealed class MonitorAdb : IDisposable
     public Task<string> ShellAsync(string[] args, CancellationToken token) =>
         RunAsync(["-s", Device ?? throw new IOException("请先连接显示器。"), "shell", .. args], token);
 
+    /// <summary>Runs one host-side adb command, such as a port forward.</summary>
+    internal Task<string> AdbAsync(string[] arguments, CancellationToken token) =>
+        RunAsync(arguments, token);
+
     public async Task CheckConnectionAsync(bool keepAlive, CancellationToken token)
     {
         var device = Device ?? throw new IOException("无线连接已断开。");

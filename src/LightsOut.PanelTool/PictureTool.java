@@ -39,31 +39,43 @@ public final class PictureTool {
     public static void main(String[] args) {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-picture.txt";
         try {
+            if (args.length >= 3 && "daemon".equals(args[0])) {
+                PanelDaemon.serve(number(args, 1, PanelDaemon.Port), output);
+                return;
+            }
             if (args.length < 2) {
                 PanelIo.finish(output, "error=usage");
                 return;
             }
+            // The last argument is the result file; the command itself does not need it.
+            PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
+        } catch (Throwable failure) {
+            PanelIo.finish(output, "error=" + describe(failure));
+        }
+    }
+
+    /** Runs one command and returns its key/value result. Shared with the resident daemon. */
+    static String execute(String[] args) {
+        try {
+            if ("ping".equals(args[0])) return "pong=1";
             if ("get".equals(args[0])) {
                 loadConfig();
                 String value = readBack(args[1]);
-                PanelIo.finish(output, "?".equals(value) ? "error=timeout" : "value=" + value);
-                return;
+                return "?".equals(value) ? "error=timeout" : "value=" + value;
             }
             if ("set".equals(args[0])) {
                 loadConfig();
                 int value = number(args, 2, -1);
                 // Some switches are written with their own update flag; the menu uses 3 for most
                 // values and 1 for the ambient light switch.
-                int update = args.length >= 5 ? number(args, 3, 3) : 3;
+                int update = args.length >= 4 ? number(args, 3, 3) : 3;
                 int status = (Integer) configSet.invoke(null, -1, args[1], value, update);
-                PanelIo.finish(output, "applied=" + readBack(args[1]) + " status=" + status);
-                return;
+                return "applied=" + readBack(args[1]) + " status=" + status;
             }
             if ("reset".equals(args[0])) {
                 loadConfig();
                 int status = (Integer) configSet.invoke(null, -1, "g_fusion_picture__pic_reset_def_bypicmode", 0, 3);
-                PanelIo.finish(output, "status=" + status);
-                return;
+                return "status=" + status;
             }
             if ("colorGains".equals(args[0])) {
                 loadFactory();
@@ -71,8 +83,7 @@ public final class PictureTool {
                 Object data = colorData.newInstance(clamp(red, 524, 1524), clamp(green, 524, 1524), clamp(blue, 524, 1524),
                         1024, 1024, 1024);
                 int status = (Integer) writeGains.invoke(display, userTemperature, data, 0);
-                PanelIo.finish(output, "status=" + status + " red=" + red + " green=" + green + " blue=" + blue);
-                return;
+                return "status=" + status + " red=" + red + " green=" + green + " blue=" + blue;
             }
             if ("ramp".equals(args[0])) {
                 loadConfig();
@@ -81,12 +92,11 @@ public final class PictureTool {
                 int step = Math.max(1, number(args, 4, 1));
                 int pause = clamp(number(args, 5, 0), 0, 1000);
                 int applied = ramp(key, from, target, step, pause);
-                PanelIo.finish(output, "applied=" + applied + " target=" + target);
-                return;
+                return "applied=" + applied + " target=" + target;
             }
-            PanelIo.finish(output, "error=unknown_command");
+            return "error=unknown_command";
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            return "error=" + describe(failure);
         }
     }
 
@@ -156,7 +166,7 @@ public final class PictureTool {
     }
 
     private static int number(String[] args, int index, int fallback) {
-        if (index >= args.length - 1) return fallback;
+        if (index >= args.length) return fallback;
         try { return Integer.parseInt(args[index]); } catch (NumberFormatException invalid) { return fallback; }
     }
 

@@ -1,0 +1,49 @@
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Resident command loop for the panel tool.
+ *
+ * Starting the vendor bridges costs a fresh VM and a vendor client registration every time, and
+ * this television's picture service stops answering once a handful of those clients have come and
+ * gone. One long-lived process handles every command instead, which also takes a write from about
+ * a second down to a few milliseconds. The host reaches it through an adb port forward.
+ */
+final class PanelDaemon {
+    static final int Port = 39321;
+
+    private PanelDaemon() { }
+
+    static void serve(int port, String output) throws Exception {
+        ServerSocket server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
+        PanelIo.write(output, "ready=1");
+        while (true) {
+            Socket socket = server.accept();
+            try (Socket client = socket) {
+                client.setSoTimeout(30000);
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+                BufferedWriter writer = new BufferedWriter(
+                        new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8));
+                String line = reader.readLine();
+                if (line == null) continue;
+                line = line.trim();
+                if ("stop".equals(line)) {
+                    writer.write("stopped=1\n");
+                    writer.flush();
+                    PanelIo.finish(output, "stopped=1");
+                    return;
+                }
+                String reply = line.isEmpty() ? "error=empty" : PictureTool.execute(line.split(" "));
+                writer.write(reply + "\n");
+                writer.flush();
+            }
+        }
+    }
+}

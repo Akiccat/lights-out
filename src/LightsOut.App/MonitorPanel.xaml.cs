@@ -556,6 +556,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         StopConnectionMonitoring();
         lifetime.Cancel();
         openDialog?.Hide();
+        try { MonitorTool.StopResidentAsync(adb, new CancellationTokenSource(2000).Token).Wait(2500); }
+        catch (Exception) { /* The session is ending either way. */ }
         adb.Dispose();
     }
 }
