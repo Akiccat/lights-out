@@ -40,11 +40,21 @@ public final class LightTool {
                 PanelIo.finish(output, "error=usage");
                 return;
             }
-            int[] pair = resolve(args);
-            int result = setLed(pair[0], pair[1]);
-            PanelIo.finish(output, "mode=" + pair[0] + " color=" + pair[1] + " result=" + result);
+            // The last argument is the result file; the command itself does not need it.
+            PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
         } catch (Throwable failure) {
             PanelIo.finish(output, "error=" + describe(failure));
+        }
+    }
+
+    /** Runs one command and returns its key/value result. Shared with the resident daemon. */
+    static String execute(String[] args) {
+        try {
+            int[] pair = resolve(args);
+            int result = setLed(pair[0], pair[1]);
+            return "mode=" + pair[0] + " color=" + pair[1] + " result=" + result;
+        } catch (Throwable failure) {
+            return "error=" + describe(failure);
         }
     }
 

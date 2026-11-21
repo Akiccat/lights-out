@@ -41,26 +41,32 @@ public final class HdrToneTool {
                 PanelIo.finish(output, "error=usage");
                 return;
             }
+            // The last argument is the result file; the command itself does not need it.
+            PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
+        } catch (Throwable failure) {
+            PanelIo.finish(output, "error=" + describe(failure));
+        }
+    }
+
+    /** Runs one command and returns its key/value result. Shared with the resident daemon. */
+    static String execute(String[] args) {
+        try {
             load();
             int before = config();
             if ("read".equals(args[0])) {
-                PanelIo.finish(output, "config=" + before + " attr=" + attribute());
-                return;
+                return "config=" + before + " attr=" + attribute();
             }
             if (!"set".equals(args[0])) {
-                PanelIo.finish(output, "error=unknown_command");
-                return;
+                return "error=unknown_command";
             }
             int target = Integer.parseInt(args[1]);
             if (target < 0 || target > 5) {
-                PanelIo.finish(output, "error=range");
-                return;
+                return "error=range";
             }
             if (before != target) {
                 int status = configSet(target);
                 if (status != 0) {
-                    PanelIo.finish(output, "error=config_rejected_" + status + " config=" + before + " attr=" + attribute());
-                    return;
+                    return "error=config_rejected_" + status + " config=" + before + " attr=" + attribute();
                 }
             }
             int attrStatus = attributeSet(target);
@@ -69,12 +75,11 @@ public final class HdrToneTool {
             if (now != target) {
                 // Never leave the configuration and the attribute on different values.
                 configSet(before);
-                PanelIo.finish(output, "error=config_unconfirmed config=" + now + " attr=" + nowAttribute);
-                return;
+                return "error=config_unconfirmed config=" + now + " attr=" + nowAttribute;
             }
-            PanelIo.finish(output, "config=" + now + " attr=" + nowAttribute + " attrStatus=" + attrStatus);
+            return "config=" + now + " attr=" + nowAttribute + " attrStatus=" + attrStatus;
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            return "error=" + describe(failure);
         }
     }
 

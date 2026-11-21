@@ -31,28 +31,42 @@ public final class SoundTool {
                 PanelIo.finish(output, "error=usage");
                 return;
             }
+            // The last argument is the result file; the command itself does not need it.
+            PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
+        } catch (Throwable failure) {
+            PanelIo.finish(output, "error=" + describe(failure));
+        }
+    }
+
+    /** Runs one command and returns its key/value result. Shared with the resident daemon. */
+    static String execute(String[] args) {
+        try {
             if ("get".equals(args[0])) {
                 load();
-                PanelIo.finish(output, summary());
-                return;
+                return summary();
             }
             if (!"set".equals(args[0])) {
-                PanelIo.finish(output, "error=unknown_command");
-                return;
+                return "error=unknown_command";
             }
             int device = Integer.parseInt(args[1]);
             if (device != SPEAKER && device != ARC && device != HEADPHONE && device != HDMI) {
-                PanelIo.finish(output, "error=range");
-                return;
+                return "error=range";
             }
             load();
+            int before = field(summary(), "device");
             apply(device);
             String state = summary();
             int reported = field(state, "device");
             boolean confirmed = reported == device || (device == ARC && reported == HDMI) || (device == HDMI && reported == ARC);
-            PanelIo.finish(output, state + " confirmed=" + (confirmed ? 1 : 0));
+            if (!confirmed && before >= 0 && before != device) {
+                // The route was already moved, so put it back: leaving it pointed at an output
+                // with nothing plugged in silences the television.
+                apply(before);
+                return state + " confirmed=0 reverted=" + before;
+            }
+            return state + " confirmed=" + (confirmed ? 1 : 0);
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            return "error=" + describe(failure);
         }
     }
 

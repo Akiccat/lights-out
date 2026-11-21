@@ -25,6 +25,22 @@ internal static class MonitorSound
     {
         var result = await MonitorTool.RunAsync(adb, "SoundTool", ["set", device.ToString(System.Globalization.CultureInfo.InvariantCulture)], token);
         if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受这个声音输出：" + error);
-        if (MonitorTool.Value(result, "confirmed") != 1) throw new IOException("已请求切换声音输出，电视没有确认当前设备。");
+        if (MonitorTool.Value(result, "confirmed") != 1)
+        {
+            int actual = MonitorTool.Value(result, "device", -1);
+            int reverted = MonitorTool.Value(result, "reverted", -1);
+            string current = Label(reverted >= 0 ? reverted : actual);
+            throw new IOException(reverted >= 0
+                ? $"「{Label(device)}」没有接设备，电视保持在「{current}」。"
+                : $"电视没有切到「{Label(device)}」，当前仍在「{current}」。");
+        }
+        // TvService accepts the change but does not always store it, and a stale value here is
+        // what the television restores after a restart, so keep the stored choice in step.
+        try
+        {
+            await adb.ShellAsync(["settings", "put", "global", "mitv.settings.db.sound.device.output_device",
+                device.ToString(System.Globalization.CultureInfo.InvariantCulture)], token);
+        }
+        catch (IOException) { /* The live route is already correct. */ }
     }
 }

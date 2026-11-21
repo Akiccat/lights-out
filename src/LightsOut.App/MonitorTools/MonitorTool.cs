@@ -21,6 +21,8 @@ internal static class MonitorTool
     private const int DaemonPort = 39321;
     private static readonly HashSet<string> Deployed = [];
     private static readonly HashSet<string> Residents = [];
+    private static readonly HashSet<string> ResidentEntries =
+        new(StringComparer.Ordinal) { "PictureTool", "HdrToneTool", "LightTool", "SoundTool" };
 
     internal static string Package => Path.Combine(AppContext.BaseDirectory, "Assets", LocalName);
 
@@ -28,7 +30,7 @@ internal static class MonitorTool
     internal static async Task<Dictionary<string, string>> RunAsync(MonitorAdb adb, string entry, string[] arguments, CancellationToken token)
     {
         await EnsureAsync(adb, token);
-        if (entry == "PictureTool" && await TryResidentAsync(adb, arguments, token) is { } reply) return reply;
+        if (ResidentEntries.Contains(entry) && await TryResidentAsync(adb, entry, arguments, token) is { } reply) return reply;
         return await SpawnAsync(adb, entry, arguments, token);
     }
 
@@ -37,7 +39,7 @@ internal static class MonitorTool
     /// answering, so the tool is kept running and fed over an adb port forward. Anything the
     /// resident process cannot serve falls back to one process per call.
     /// </summary>
-    private static async Task<Dictionary<string, string>?> TryResidentAsync(MonitorAdb adb, string[] arguments, CancellationToken token)
+    private static async Task<Dictionary<string, string>?> TryResidentAsync(MonitorAdb adb, string entry, string[] arguments, CancellationToken token)
     {
         var device = adb.Device;
         if (device is null) return null;
@@ -46,7 +48,7 @@ internal static class MonitorTool
             try
             {
                 if (!await EnsureResidentAsync(adb, device, token)) return null;
-                return await SendAsync(arguments, token);
+                return await SendAsync([entry, .. arguments], token);
             }
             catch (Exception ex) when (Transient(ex, token))
             {
@@ -85,7 +87,7 @@ internal static class MonitorTool
     {
         try
         {
-            var reply = await SendAsync(["ping"], token);
+            var reply = await SendAsync(["PictureTool", "ping"], token);
             return reply.TryGetValue("pong", out var value) && value == "1";
         }
         catch (Exception ex) when (Transient(ex, token))

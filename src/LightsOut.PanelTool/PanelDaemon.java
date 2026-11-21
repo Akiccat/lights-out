@@ -40,10 +40,21 @@ final class PanelDaemon {
                     PanelIo.finish(output, "stopped=1");
                     return;
                 }
-                String reply = line.isEmpty() ? "error=empty" : PictureTool.execute(line.split(" "));
+                String reply = line.isEmpty() ? "error=empty" : route(line.split(" "));
                 writer.write(reply + "\n");
                 writer.flush();
             }
         }
+    }
+
+    /** The first word names the entry class, the rest is that class's command. */
+    private static String route(String[] words) {
+        if (words.length < 2) return "error=empty";
+        String[] arguments = java.util.Arrays.copyOfRange(words, 1, words.length);
+        if ("PictureTool".equals(words[0])) return PictureTool.execute(arguments);
+        if ("HdrToneTool".equals(words[0])) return HdrToneTool.execute(arguments);
+        if ("LightTool".equals(words[0])) return LightTool.execute(arguments);
+        if ("SoundTool".equals(words[0])) return SoundTool.execute(arguments);
+        return "error=unknown_entry";
     }
 }
