@@ -2,6 +2,7 @@ package lightsout.monitor;
 
 import android.content.ContentProvider;
 import android.content.ContentValues;
+import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
@@ -13,6 +14,10 @@ public final class PanelProvider extends ContentProvider {
     @Override public synchronized Bundle call(String method, String key, Bundle extras) {
         if (Binder.getCallingUid() != 2000) throw new SecurityException("ADB shell only");
         Bundle result = new Bundle();
+        // First contact with the package is also what puts the guardian into the system queue.
+        // A job that is already executing must not be re-scheduled, so it is left alone.
+        Context context = getContext();
+        if (context != null && !GuardianJobService.busy()) GuardianJobService.armSteady(context);
         if ("version".equals(method)) {
             result.putInt("protocol", 1);
             result.putInt("picture", 1);
@@ -34,7 +39,7 @@ public final class PanelProvider extends ContentProvider {
         if ("guardianIn".equals(method) && getContext() != null) {
             int seconds = 30;
             try { seconds = Integer.parseInt(key == null ? "" : key.trim()); } catch (NumberFormatException ignored) { }
-            GuardianReceiver.scheduleSoon(getContext(), seconds * 1000L);
+            GuardianJobService.armFast(getContext(), seconds * 1000L);
             result.putString("status", "scheduled=" + seconds);
             return result;
         }

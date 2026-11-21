@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="12" android:versionName="1.11">
+          package="lightsout.monitor" android:versionCode="13" android:versionName="1.12">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
+    <!-- Required for setPersisted(true): the system re-queues the guardian job after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Granted once over ADB; lets the guardian write the developer switches at boot. -->
@@ -11,22 +12,8 @@
         <uses-library android:name="com.mitv.mtvapiclientwrapper" android:required="false"/>
         <provider android:name=".PanelProvider" android:authorities="lightsout.monitor.control"
                   android:exported="true" android:permission="android.permission.DUMP"/>
-        <receiver android:name=".GuardianReceiver" android:enabled="true" android:exported="true"
-                  android:directBootAware="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED"/>
-                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
-                <action android:name="miui.intent.action.BOOT_COMPLETED"/>
-                <action android:name="mitv.action.STR_BOOT_COMPLETED"/>
-                <!-- These fire as the system settles after a restart and are delivered to
-                     manifest receivers; they give the check another chance to run early. -->
-                <action android:name="android.intent.action.TIME_SET"/>
-                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
-                <action android:name="android.intent.action.LOCALE_CHANGED"/>
-                <action android:name="android.intent.action.USER_UNLOCKED"/>
-            </intent-filter>
-        </receiver>
+        <!-- The job is the only trigger. No receiver: this firmware filters boot broadcasts aimed
+             at third-party packages, and the persisted job reaches the process without one. -->
         <service android:name=".GuardianJobService" android:exported="true"
                  android:permission="android.permission.BIND_JOB_SERVICE"/>
     </application>
