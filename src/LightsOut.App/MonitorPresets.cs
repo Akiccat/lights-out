@@ -184,7 +184,8 @@ public sealed partial class MonitorPanel
                 var latest = LoadLibrary(file);
                 if (!latest.TryGetValue(name, out var original) || !SameValues(stored, original))
                     throw new IOException("预设已变化，请刷新后重试。");
-                foreach (var entry in original.Where(p => GroupOf(p.Key) == Area.None)) next.Add(entry.Key, entry.Value);
+                foreach (var entry in original.Where(p => GroupOf(p.Key) == Area.None || p.Key == PictureSettings.HdrTone.Key))
+                    next.TryAdd(entry.Key, entry.Value);
                 latest[name] = next;
                 JsonFiles.Write(file, latest);
                 await RenderAsync();

@@ -407,9 +407,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
 
         Heading("HDR");
-        if (capabilities.GetValueOrDefault("picture") != 1)
+        if (capabilities.GetValueOrDefault("liveHdrApi") != 1)
         {
-            ToolsList.Children.Add(Label("将电视端组件更新至 1.2 可读取并调节 HDR 色调映射。"));
+            ToolsList.Children.Add(Label("更新电视端组件后可检测 HDR 直调。"));
             ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
         }
         else if (capabilities.TryGetValue("hdr", out var mapping))
@@ -417,14 +417,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             var control = PictureSettings.HdrTone;
             if (MonitorCompanion.CanChooseHdr(capabilities, mapping))
                 Setting(control with { Choices = control.Choices!.Where(c => MonitorCompanion.CanChooseHdr(capabilities, c.Value)).ToArray() }, mapping);
-            else ControlRow(control.Label, Label(mapping switch { 6 => "ST 2084", 7 => "HLG", _ => ChoiceLabel(control, mapping) }));
-
-            if (capabilities.GetValueOrDefault("hdrPreference") == 1)
-                ToolsList.Children.Add(Label("这里保存电视的 HDR 档位。即时画面效果和 HGiG 可在电视画质设置中确认。"));
-            await AddDeviceMenuAsync("com.xiaomi.mitv.settings", "com.xiaomi.mitv.settings.DISPLAYSOUND_SETTINGS", "电视画质设置");
+            else ControlRow(control.Label, Label(ChoiceLabel(control, mapping)));
         }
         else ControlRow("HDR 色调映射", Label(capabilities.TryGetValue("hdrActive", out var active) && active == 0
-            ? "当前画面模式未启用 HDR 映射" : "当前固件未返回可用的映射档位"));
+            ? "当前画面模式未启用 HDR 映射" : "当前固件未提供可验证的 HDR 直调"));
         var status = new List<string>();
         if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
         if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");
