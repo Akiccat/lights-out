@@ -11,21 +11,19 @@ namespace LightsOut.App;
 public sealed partial class MonitorPanel
 {
     [Flags]
-    private enum Area { Picture = 1, Games = 2, Lamp = 4, Sound = 8, All = 15 }
+    private enum Area { None = 0, Picture = 1, Games = 2, Sound = 8, All = Picture | Games | Sound }
     private const string WiredBrightness = "ddc_brightness", WiredContrast = "ddc_contrast", Volume = "media_volume";
     private const string Temperature = "picture_color_temperature", Mode = "picture_mode";
-    private static readonly PictureControl[] Lamps =
-        [MonitorCompanion.Mode, MonitorCompanion.Brightness, MonitorCompanion.Temperature, MonitorCompanion.Color];
     private static readonly (Area Area, string Title)[] PresetGroups =
-        [(Area.Picture, "画质"), (Area.Games, "游戏辅助"), (Area.Lamp, "屏幕灯"), (Area.Sound, "媒体音量")];
-    private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game, .. Lamps];
+        [(Area.Picture, "画质"), (Area.Games, "游戏辅助"), (Area.Sound, "媒体音量")];
+    private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game];
     private static readonly Dictionary<string, PictureControl> KnownFields = WirelessFields.ToDictionary(f => f.Key);
     private string? selectedPreset;
 
     private static Area GroupOf(string key)
     {
         if (key == Volume) return Area.Sound;
-        if (Lamps.Any(f => f.Key == key)) return Area.Lamp;
+        if (key.StartsWith("atmosphere_light_", StringComparison.Ordinal)) return Area.None;
         if (PictureSettings.Game.Any(f => f.Key == key)) return Area.Games;
         return Area.Picture;
     }
@@ -41,15 +39,8 @@ public sealed partial class MonitorPanel
         return $"{name} {entry.Value}";
     }
 
-    private static bool IncludedInMode(string key, PresetValues values)
-    {
-        if (PictureSettings.ColorGain.Any(f => f.Key == key)) return values.GetValueOrDefault(Temperature, -1) == 3;
-        var mode = values.GetValueOrDefault(MonitorCompanion.Mode.Key, -1);
-        if (key == MonitorCompanion.Brightness.Key) return mode is 0 or 2;
-        if (key == MonitorCompanion.Temperature.Key) return mode == 0;
-        if (key == MonitorCompanion.Color.Key) return mode == 2;
-        return true;
-    }
+    private static bool IncludedInMode(string key, PresetValues values) =>
+        !PictureSettings.ColorGain.Any(f => f.Key == key) || values.GetValueOrDefault(Temperature, -1) == 3;
 
     private async Task<PresetValues> SnapshotAsync(Area areas)
     {
@@ -66,14 +57,6 @@ public sealed partial class MonitorPanel
         var fields = new List<PictureControl>();
         if (areas.HasFlag(Area.Picture)) { fields.AddRange(PictureSettings.Picture); fields.AddRange(PictureSettings.ColorGain); }
         if (areas.HasFlag(Area.Games)) fields.AddRange(PictureSettings.Game);
-        if (areas.HasFlag(Area.Lamp))
-        {
-            try
-            {
-                if ((await MonitorCompanion.ReadAsync(adb, Token)).GetValueOrDefault("pm2Light") == 1) fields.AddRange(Lamps);
-            }
-            catch (Exception ex) when (ex is IOException or TimeoutException) { /* Other categories can still be saved. */ }
-        }
         var raw = await PictureSettings.ReadAsync(adb, fields.ToArray(), Token);
         foreach (var field in fields)
             if (raw.TryGetValue(field.Key, out var value) && (field.Accepts(value) || (field.Key == Mode && value is >= 0 and <= 255)))
@@ -109,7 +92,7 @@ public sealed partial class MonitorPanel
         var name = new TextBox { Header = "预设名称", MaxLength = 50, PlaceholderText = "例如：夜间游戏" };
         form.Children.Add(name);
         form.Children.Add(Label("包含的设置"));
-        Area preferred = Section.SelectedIndex switch { 1 => Area.Games, 2 => Area.Lamp, 3 => Area.Sound, _ => Area.Picture };
+        Area preferred = Section.SelectedIndex switch { 1 => Area.Games, 3 => Area.Sound, _ => Area.Picture };
         var checks = new Dictionary<Area, CheckBox>();
         foreach (var (area, title) in PresetGroups)
         {
@@ -173,6 +156,7 @@ public sealed partial class MonitorPanel
                 details.Children.Clear();
                 if (selectedPreset == null) return;
                 var values = library[selectedPreset];
+                if (AreasOf(values) == Area.None) details.Children.Add(Label("此预设没有当前版本可应用的设置。"));
                 foreach (var (area, title) in PresetGroups)
                 {
                     var group = values.Where(p => GroupOf(p.Key) == area).Select(Describe).ToArray();
@@ -201,13 +185,15 @@ public sealed partial class MonitorPanel
                 var name = (string)list.SelectedItem;
                 var stored = library[name];
                 var scopes = AreasOf(stored);
+                if (scopes == Area.None) throw new IOException("此预设没有当前版本可更新的设置。");
                 var current = await SnapshotAsync(scopes);
                 var next = current.Where(p => IncludedInMode(p.Key, current)).ToDictionary();
                 if (AreasOf(next) != scopes) throw new IOException("当前设备无法读取原预设中的全部分类。");
-                if (!await ConfirmPresetAsync($"更新「{name}」？", "将用显示器的当前读数替换这份预设。", "更新")) return;
+                if (!await ConfirmActionAsync($"更新「{name}」？", "将用显示器的当前读数替换这份预设。", "更新")) return;
                 var latest = LoadLibrary(file);
                 if (!latest.TryGetValue(name, out var original) || !SameValues(stored, original))
                     throw new IOException("预设已变化，请刷新后重试。");
+                foreach (var entry in original.Where(p => GroupOf(p.Key) == Area.None)) next.Add(entry.Key, entry.Value);
                 latest[name] = next;
                 JsonFiles.Write(file, latest);
                 await RenderAsync();
@@ -217,7 +203,7 @@ public sealed partial class MonitorPanel
             remove.Click += async (_, _) => await WorkAsync(async () =>
             {
                 var name = (string)list.SelectedItem;
-                if (!await ConfirmPresetAsync($"删除「{name}」？", "此预设将从这台显示器的预设列表中移除。", "删除")) return;
+                if (!await ConfirmActionAsync($"删除「{name}」？", "此预设将从这台显示器的预设列表中移除。", "删除")) return;
                 var latest = LoadLibrary(file);
                 latest.Remove(name);
                 JsonFiles.Write(file, latest);
@@ -229,19 +215,21 @@ public sealed partial class MonitorPanel
             ToolsList.Children.Add(actions);
         }
         var backup = await DeviceFileAsync("before-preset");
-        if (File.Exists(backup))
+        if (File.Exists(backup) && AreasOf(JsonFiles.Read<PresetValues>(backup)) != Area.None)
             ToolsList.Children.Add(ActionButton("恢复使用预设前的设置", async () =>
             {
                 var values = JsonFiles.Read<PresetValues>(backup);
                 await ApplyPresetAsync(values, restoring: true);
-                File.Delete(backup);
+                var retired = values.Where(p => GroupOf(p.Key) == Area.None).ToDictionary();
+                if (retired.Count == 0) File.Delete(backup);
+                else JsonFiles.Write(backup, retired);
                 await RenderAsync();
                 Notice.Text = "已恢复使用预设前的设置。";
             }));
         Notice.Text = $"当前显示器 · {library.Count} 个预设";
     }
 
-    private async Task<bool> ConfirmPresetAsync(string title, string description, string button)
+    private async Task<bool> ConfirmActionAsync(string title, string description, string button)
     {
         var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = description,
             PrimaryButtonText = button, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
@@ -257,11 +245,11 @@ public sealed partial class MonitorPanel
 
     private async Task ApplyPresetAsync(PresetValues target, bool restoring = false)
     {
-        var current = await SnapshotAsync(AreasOf(target));
+        target = target.Where(p => GroupOf(p.Key) != Area.None).ToDictionary();
         if (target.Count == 0) throw new IOException("这个预设没有可应用的设置。");
-        if ((PictureSettings.ColorGain.Any(f => target.ContainsKey(f.Key)) && !target.ContainsKey(Temperature))
-            || (Lamps.Skip(1).Any(f => target.ContainsKey(f.Key)) && !target.ContainsKey(MonitorCompanion.Mode.Key)))
-            throw new IOException("预设缺少对应的色温或灯光模式。");
+        var current = await SnapshotAsync(AreasOf(target));
+        if (PictureSettings.ColorGain.Any(f => target.ContainsKey(f.Key)) && !target.ContainsKey(Temperature))
+            throw new IOException("预设缺少对应的色温模式。");
         foreach (var (key, value) in target)
         {
             if (!current.TryGetValue(key, out int original)) throw new IOException($"当前设备无法回读「{Describe(new(key, value))}」。");
@@ -313,8 +301,7 @@ public sealed partial class MonitorPanel
                 var read = await PictureSettings.ReadAsync(adb, [field], Token);
                 if (read.TryGetValue(field.Key, out var existing) && existing == value) return;
                 if (field.Key == Mode && !field.Accepts(value)) field = await ReportedModeControlAsync();
-                var actual = Lamps.Contains(field) ? await MonitorCompanion.SetLampAsync(adb, field, value, Token)
-                    : await PictureSettings.WriteAsync(adb, field, value, Token);
+                var actual = await PictureSettings.WriteAsync(adb, field, value, Token);
                 if (actual != value) throw new IOException($"设备未确认「{field.Label}」。");
                 if (field.Key == Mode) await Task.Delay(800, Token);
             }
@@ -331,20 +318,6 @@ public sealed partial class MonitorPanel
                     await WriteField(field, gain);
                 }
             if (target.TryGetValue(Temperature, out int finalTemperature)) await WriteField(colorTemp, finalTemperature);
-            if (target.TryGetValue(MonitorCompanion.Mode.Key, out int finalMode))
-            {
-                await WriteField(MonitorCompanion.Mode, finalMode);
-                foreach (var field in Lamps.Skip(1))
-                    if (target.TryGetValue(field.Key, out int value))
-                    {
-                        var read = await PictureSettings.ReadAsync(adb, [field], Token);
-                        if (read.TryGetValue(field.Key, out var actual) && actual == value) continue;
-                        int compatible = field == MonitorCompanion.Color ? 2 : field == MonitorCompanion.Temperature ? 0 : finalMode == 2 ? 2 : 0;
-                        await WriteField(MonitorCompanion.Mode, compatible);
-                        await WriteField(field, value);
-                    }
-                await WriteField(MonitorCompanion.Mode, finalMode);
-            }
             if (target.TryGetValue(Volume, out var level)) await WriteVolumeAsync(level);
         }
         var readback = await SnapshotAsync(AreasOf(target));

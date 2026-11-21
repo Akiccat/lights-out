@@ -84,8 +84,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         if (lastAddress != null) ToolTipService.SetToolTip(Reconnect, lastAddress);
         WiredDisplays.IsEnabled = adb.Device == null && !WaitingToReconnect;
         DisconnectButton.Visibility = adb.Device != null || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
-        CheckCompanion.IsEnabled = InstallCompanion.IsEnabled = adb.Device != null;
-        if (adb.Device == null) CompanionStatus.Text = "连接显示器后可检测。";
     }
 
     private async void ConnectionSettings_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -97,7 +95,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Network.Visibility = Visibility.Visible;
             PageScroll.ChangeView(null, 0, null, true);
             if (adb.Device == null && previous != display?.DeviceId) await RenderAsync();
-            if (adb.Device != null) await DetectCompanionAsync();
         }
         else Network.Visibility = Visibility.Collapsed;
     });
@@ -183,6 +180,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async void Connect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
+        bool firstConnection = lastAddress == null;
         StopConnectionMonitoring();
         deviceKey = null;
         selectedPreset = null;
@@ -199,10 +197,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
         lastAddress = adb.Device!;
         JsonFiles.Write(MonitorAdb.AddressFile, lastAddress);
-        CompanionStatus.Text = "尚未检测";
         StartConnectionMonitoring();
         ShowDevice();
         Network.Visibility = Visibility.Collapsed;
+        if (firstConnection) Section.SelectedIndex = CompanionPage;
         await RenderAsync();
     });
 
@@ -342,6 +340,12 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ToolsList.Children.Clear();
         SectionTitle.Text = Section.SelectedItem as string ?? "画质";
         Notice.Text = "正在读取…";
+        RefreshPage.Content = Section.SelectedIndex == CompanionPage ? "检测组件" : "刷新";
+        if (Section.SelectedIndex == CompanionPage)
+        {
+            await RenderCompanionPageAsync();
+            return;
+        }
         if (WaitingToReconnect)
         {
             Notice.Text = "正在重连上次的显示器。若屏上已关闭 ADB 调试，请重新开启。";
@@ -404,7 +408,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                         if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
                 }
                 Group("细节与运动", "picture_contrast", "picture_brightness", "picture_sharpness", "tv_picture_advance_video_mjc_effect");
-                await CompanionSectionAsync(false);
+                await FirmwareReadingsAsync();
             }
             else
             {
@@ -417,19 +421,22 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 ToolsList.Children.Add(Label("320 Hz 和 FreeSync 暂无已确认的直调接口。"));
             }
         }
-        else if (page == 2) await CompanionSectionAsync(true);
         else if (page == 3) await SourcesAsync();
         else if (page == 4) Remote();
         else if (page == 5) await DeviceToolsAsync();
     }
 
-    private async Task CompanionSectionAsync(bool lighting)
+    private async Task FirmwareReadingsAsync()
     {
         Dictionary<string,int> capabilities;
         try { capabilities = await MonitorCompanion.ReadAsync(adb, Token); }
         catch (FileNotFoundException)
         {
-            ToolsList.Children.Add(ActionButton("安装显示器直调组件", InstallAndCheckCompanionAsync));
+            ToolsList.Children.Add(ActionButton("管理电视端组件", async () =>
+            {
+                Section.SelectedIndex = CompanionPage;
+                await RenderAsync();
+            }));
             return;
         }
         catch (Exception ex) when (ex is IOException or TimeoutException)
@@ -438,50 +445,24 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             return;
         }
 
-        if (!lighting)
+        var status = new List<string>();
+        if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
+        if (capabilities.TryGetValue("hdr", out int hdr)) status.Add($"HDR 色调映射 · 档位 {hdr}");
+        if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");
+        if (status.Count > 0)
         {
-            var status = new List<string>();
-            if (capabilities.TryGetValue("response", out int response)) status.Add($"响应时间 · 档位 {response}");
-            if (capabilities.TryGetValue("hdr", out int hdr)) status.Add($"HDR 色调映射 · 档位 {hdr}");
-            if (capabilities.TryGetValue("gamut", out int gamut)) status.Add($"色域 · {new[] {"自动","原生","sRGB","Adobe RGB","BT.2020","DCI-P3","BT.709"}.ElementAtOrDefault(gamut) ?? gamut.ToString()}");
-            if (status.Count > 0)
-            {
-                Heading("固件读数");
-                ToolsList.Children.Add(Label(string.Join("　", status)));
-            }
-            return;
+            Heading("固件读数");
+            ToolsList.Children.Add(Label(string.Join("　", status)));
         }
-
-        var fields = new[] { MonitorCompanion.Mode, MonitorCompanion.Brightness, MonitorCompanion.Temperature, MonitorCompanion.Color };
-        var settings = await PictureSettings.ReadAsync(adb, fields, Token);
-        if (!settings.TryGetValue(MonitorCompanion.Mode.Key, out int mode) || !MonitorCompanion.Mode.Accepts(mode))
-        { Notice.Text = "当前固件没有返回屏幕灯模式。"; return; }
-        bool writable = capabilities.GetValueOrDefault("pm2Light") == 1;
-        foreach (var field in fields)
-        {
-            if (!settings.TryGetValue(field.Key, out int value) || !field.Accepts(value)) continue;
-            if (field == MonitorCompanion.Temperature && mode != 0 || field == MonitorCompanion.Color && mode != 2 ||
-                field == MonitorCompanion.Brightness && mode is not (0 or 2)) continue;
-            if (writable)
-                Setting(field, value, async v =>
-                {
-                    var actual = await MonitorCompanion.SetLampAsync(adb, field, v, Token);
-                    await RenderAsync();
-                    Notice.Text = $"已提交灯光设置 · {field.Label} {ChoiceLabel(field, actual)}";
-                });
-            else ToolsList.Children.Add(Label($"{field.Label}　{ChoiceLabel(field, value)}"));
-        }
-        if (!writable) Notice.Text = "已读到屏幕灯设置。当前固件未向控制组件提供灯光控制连接。";
     }
 
     private static string ChoiceLabel(PictureControl field, int value) =>
         field.Choices?.FirstOrDefault(c => c.Value == value).Label ?? value.ToString();
 
-    private void Setting(PictureControl field, int? current, Func<int, Task>? write = null)
+    private void Setting(PictureControl field, int? current)
     {
         async Task Apply(int value)
         {
-            if (write != null) { await write(value); return; }
             var read = await PictureSettings.WriteAsync(adb, field, value, Token);
             if (read != value || field.Key is Mode or Temperature or "tv_picture_light_sensor") await RenderAsync();
             Notice.Text = read == value ? $"{field.Label} · 设置回读 {ChoiceLabel(field, read)}" :

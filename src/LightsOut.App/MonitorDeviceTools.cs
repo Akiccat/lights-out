@@ -165,7 +165,7 @@ public sealed partial class MonitorPanel
             await adb.ShellAsync(["am","start","-a","android.settings.SETTINGS"], Token);
             await Task.Delay(350, Token); await ShowMenuAsync();
         }));
-        try { await PanelInformationAsync(); }
+        try { await AddFactoryMenuAsync(); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("维护");
         ToolsList.Children.Add(ActionButton("选择 APK 并安装", async () =>
@@ -186,29 +186,8 @@ public sealed partial class MonitorPanel
         }));
     }
 
-    private async Task PanelInformationAsync()
+    private async Task AddFactoryMenuAsync()
     {
-        var model = await adb.ShellAsync(["getprop", "ro.boot.model_name"], Token);
-        if (model.Length > 0)
-        {
-            // Select the booted hardware profile from the vendor table shared across several models.
-            string profiles;
-            try { profiles = await adb.ShellAsync(["cat", "/vendor/config/model_sum.ini"], Token); }
-            catch (IOException) { profiles = ""; }
-            foreach (var section in Regex.Split(profiles, @"(?m)^\s*\[[^\r\n\]]+\]\s*$"))
-            {
-                string Field(string key) => Regex.Match(section, $@"(?m)^{key}[ \t]*=[ \t]*([^\r\n;#]+)").Groups[1].Value.Trim();
-                if (!string.Equals(Field("MODEL_NAME"), model, StringComparison.Ordinal)) continue;
-                var vendor = Field("PANEL_VENDOR");
-                if (vendor.Equals("BOE", StringComparison.OrdinalIgnoreCase)) vendor = "京东方（BOE）";
-                var size = Field("PANEL_SIZE");
-                var detail = string.Join(" · ", new[] { vendor, size.Length == 0 ? "" : size + " 英寸", Field("PANEL_TYPE") }
-                    .Where(s => s.Length > 0));
-                if (detail.Length > 0) ControlRow("面板配置", Label(detail));
-                ControlRow("固件配置型号", Label(model));
-                break;
-            }
-        }
         const string package = "mediatek.factorymenu.ui";
         const string action = "mediatek.tvsetting.factory.intent.action.FactorymenuActivity";
         string entry;

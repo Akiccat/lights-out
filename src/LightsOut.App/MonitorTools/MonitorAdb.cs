@@ -194,6 +194,13 @@ internal sealed class MonitorAdb : IDisposable
         if (!result.Split('\n').Any(line => line.Trim() == "Success")) throw new IOException(result);
     }
 
+    public async Task UninstallCompanionAsync(CancellationToken token)
+    {
+        var result = await RunAsync(["-s", Device ?? throw new IOException("请先连接显示器。"), "uninstall",
+            MonitorCompanion.PackageId], token, timeoutSeconds: 120);
+        if (!result.Split('\n', StringSplitOptions.TrimEntries).Contains("Success")) throw new IOException(result);
+    }
+
     public void Dispose()
     {
         InvalidateCapabilities();

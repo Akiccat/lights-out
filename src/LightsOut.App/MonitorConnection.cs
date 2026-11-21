@@ -74,7 +74,6 @@ public sealed partial class MonitorPanel
         {
             if (wasConnected) { await adb.PingAsync(token); return; }
             wirelessModel = await adb.ConnectAsync(address, token, waitForAuthorization: false);
-            CompanionStatus.Text = "尚未检测";
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
         catch (Exception ex) when (ex is IOException or TimeoutException or System.ComponentModel.Win32Exception or InvalidOperationException or System.Net.Sockets.SocketException or UnauthorizedAccessException)
@@ -89,33 +88,68 @@ public sealed partial class MonitorPanel
         ShowDevice();
     }
 
-    private async Task DetectCompanionAsync()
+    private const int CompanionPage = 2;
+
+    private async Task RenderCompanionPageAsync(bool? expectedInstalled = null)
     {
-        CompanionStatus.Text = "正在检测…";
-        try
+        ToolsList.Children.Add(Label("电视上的应用名为「Lights Out 显示器控制」。它为电脑端读取响应时间、HDR 色调映射和色域等画质参数。"));
+        if (adb.Device == null)
         {
-            var protocol = await MonitorCompanion.ProtocolAsync(adb, Token);
-            CompanionStatus.Text = protocol switch
-            {
-                null => "未安装",
-                1 => "已安装 · 通信正常（协议 1）",
-                _ => $"已安装 · 协议 {protocol} 与此版本不兼容"
-            };
+            Notice.Text = WaitingToReconnect ? "等待无线连接恢复后即可检测组件。" : "请先在「连接设置」中连接电视的无线调试。";
+            return;
         }
+
+        bool installed;
+        try { installed = await MonitorCompanion.InstalledAsync(adb, Token); }
         catch (Exception ex) when (ex is IOException or TimeoutException)
         {
-            CompanionStatus.Text = "检测失败 · " + ex.Message;
+            ControlRow("安装状态", Label("检测失败"));
+            Notice.Text = ex.Message;
+            return;
+        }
+        ControlRow("安装状态", Label(installed ? "已安装" : "未安装"));
+        if (installed)
+        {
+            string status;
+            try
+            {
+                var protocol = await MonitorCompanion.ProtocolAsync(adb, Token);
+                status = protocol == 1 ? "正常" : $"协议 {protocol} 与电脑端不兼容";
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException) { status = ex.Message; }
+            ControlRow("组件通信", Label(status));
+        }
+        ToolsList.Children.Add(ActionButton(installed ? "更新或重新安装组件" : "安装电视端组件", () => ChangeCompanionAsync(install: true)));
+        if (installed) ToolsList.Children.Add(ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)));
+        Notice.Text = expectedInstalled switch
+        {
+            true when installed => "已安装，电视已确认。",
+            false when !installed => "已卸载，电视已确认。",
+            true => "安装命令已结束，电视仍报告组件未安装。",
+            false => "卸载命令已结束，电视仍报告组件已安装。",
+            null => $"已检测 · {wirelessModel ?? adb.Device}"
+        };
+    }
+
+    private async Task ChangeCompanionAsync(bool install)
+    {
+        if (!install && !await ConfirmActionAsync("卸载电视端组件？",
+            $"将从 {wirelessModel}（{adb.Device}）移除「Lights Out 显示器控制」及其应用数据。", "卸载")) return;
+        Notice.Text = install ? "正在安装电视端组件…" : "正在卸载电视端组件…";
+        bool? expected = null;
+        try
+        {
+            if (install) await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
+            else await adb.UninstallCompanionAsync(Token);
+            expected = install;
+        }
+        finally
+        {
+            if (!Token.IsCancellationRequested)
+            {
+                ToolsList.Children.Clear();
+                await RenderCompanionPageAsync(expected);
+            }
         }
     }
-
-    private async Task InstallAndCheckCompanionAsync()
-    {
-        await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
-        await DetectCompanionAsync();
-        await RenderAsync();
-        Notice.Text = CompanionStatus.Text;
-    }
-
-    private async void CheckCompanion_Click(object sender, RoutedEventArgs e) => await WorkAsync(DetectCompanionAsync);
-    private async void InstallCompanion_Click(object sender, RoutedEventArgs e) => await WorkAsync(InstallAndCheckCompanionAsync);
 }
