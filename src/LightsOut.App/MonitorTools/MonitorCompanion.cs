@@ -68,8 +68,7 @@ internal static class MonitorCompanion
         state.GetValueOrDefault("liveHdrApi") == 1 && state.GetValueOrDefault("hdrWritable") == 1 &&
         PictureSettings.HdrTone.Accepts(value) && (value != 0 || state.GetValueOrDefault("hgig") == 1);
 
-    private static async Task<Dictionary<string, int>> CallAsync(MonitorAdb adb, string method, CancellationToken token, int? argument = null)
-    {
+    private static async Task<Dictionary<string, int>> CallAsync(MonitorAdb adb, string method, CancellationToken token, int? argument = null)    {
         string[] args = ["content", "call", "--uri", Uri, "--method", method];
         if (argument.HasValue) args = [.. args, "--arg", argument.Value.ToString(CultureInfo.InvariantCulture)];
         var raw = await adb.ShellAsync(args, token);
@@ -88,5 +87,24 @@ internal static class MonitorCompanion
             else throw new IOException("电视端组件未能读取画质设置，请刷新后重试。");
         }
         return values;
+    }
+
+    /// <summary>Reads or applies the ADB guardian and returns its status line.</summary>
+    internal static async Task<string> GuardianAsync(MonitorAdb adb, bool apply, CancellationToken token)
+    {
+        if (!await InstalledAsync(adb, token)) throw new FileNotFoundException("电视端组件尚未安装。");
+        string[] args = ["content", "call", "--uri", Uri, "--method", apply ? "guardianNow" : "guardian"];
+        var raw = await adb.ShellAsync(args, token);
+        const string prefix = "Result: Bundle[{";
+        if (!raw.StartsWith(prefix, StringComparison.Ordinal) || !raw.EndsWith("}]", StringComparison.Ordinal))
+            throw new IOException("显示器控制组件没有返回保活状态。");
+        var fields = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in raw[prefix.Length..^2].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = entry.Split('=', 2);
+            if (pair.Length == 2) fields[pair[0]] = pair[1];
+        }
+        if (fields.TryGetValue("error", out var error)) throw new IOException("电视端组件版本较旧（" + error + "），请重新安装组件。");
+        return fields.GetValueOrDefault("status") ?? "unknown";
     }
 }

@@ -105,6 +105,22 @@ public sealed partial class MonitorPanel
         return (await ReadVolumeAsync())?.Value ?? throw new IOException("显示器未回读媒体音量。");
     }
 
+    /// <summary>Turns the guardian's status line into words.</summary>
+    private static string DescribeGuardian(string status)
+    {
+        string running = status.Contains("adbd=up", StringComparison.Ordinal) ? "无线 ADB 正在运行"
+            : status.Contains("adbd=down", StringComparison.Ordinal) ? "无线 ADB 未运行"
+            : "状态未知";
+        int at = status.IndexOf("last=", StringComparison.Ordinal);
+        string last = at < 0 ? "尚无记录" : status[(at + 5)..] switch
+        {
+            "ok" => "上次恢复成功",
+            "never" => "开机后还没执行过",
+            var other => "上次恢复返回 " + other
+        };
+        return running + " · " + last;
+    }
+
     private void ConfirmButton(string label, string explanation, Func<Task> action)
     {
         var button = new Button { Content = label };
@@ -195,6 +211,24 @@ public sealed partial class MonitorPanel
         }));
         try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
+        Heading("ADB 保活");
+        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.4。"));
+        try
+        {
+            var status = await MonitorCompanion.GuardianAsync(adb, false, Token);
+            ControlRow("当前状态", Label(DescribeGuardian(status)));
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or FileNotFoundException)
+        {
+            ControlRow("当前状态", Label(ex.Message));
+            ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
+        }
+        ConfirmButton("立即恢复无线 ADB", "会重启显示器的 ADB 服务，连接会短暂中断，随后自动重连。只在保活没有生效时使用。", async () =>
+        {
+            var status = await MonitorCompanion.GuardianAsync(adb, true, Token);
+            Notice.Text = "已请求恢复 · " + DescribeGuardian(status);
+            await Task.Delay(2000, Token);
+        });
         Heading("维护");
         ToolsList.Children.Add(ActionButton("选择 APK 并安装", async () =>
         {

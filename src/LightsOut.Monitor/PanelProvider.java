@@ -18,6 +18,15 @@ public final class PanelProvider extends ContentProvider {
             result.putInt("picture", 1);
             return result;
         }
+        // The guardian is plain application code, so it runs without switching identity.
+        if ("guardian".equals(method) && getContext() != null) {
+            result.putString("status", AdbKeepAlive.status(getContext()));
+            return result;
+        }
+        if ("guardianNow".equals(method) && getContext() != null) {
+            result.putString("status", AdbKeepAlive.restore(getContext()));
+            return result;
+        }
         // Run SDK calls under the ordinary companion application's identity.
         long caller = Binder.clearCallingIdentity();
         try { return PanelControl.call(getContext(), method, key); }
