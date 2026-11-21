@@ -149,9 +149,19 @@
                         <StackPanel Padding="20,15,20,16" Spacing="8">
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <TextBlock Text="布局预览" Style="{StaticResource SectionHeading}"/>
-                                <TextBlock x:Name="DragHint" Grid.Column="1" Text="拖动绿色区域调整位置" FontSize="12"
-                                           HorizontalAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
+                                <TextBlock Text="布局预览" VerticalAlignment="Center" Style="{StaticResource SectionHeading}"/>
+                                <Border x:Name="DragHint" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                        Background="#234438" CornerRadius="7" Padding="10,5" Visibility="Collapsed" IsHitTestVisible="False">
+                                    <Grid ColumnSpacing="8">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                        <Path Width="18" Height="18" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                              Stroke="{StaticResource Gold}" StrokeThickness="1.8" StrokeLineJoin="Round"
+                                              Data="M9,1.5 L9,16.5 M5.5,5 L9,1.5 L12.5,5 M5.5,13 L9,16.5 L12.5,13
+                                                    M1.5,9 L16.5,9 M5,5.5 L1.5,9 L5,12.5 M13,5.5 L16.5,9 L13,12.5"/>
+                                        <TextBlock Grid.Column="1" Text="按住绿色画面拖动" Foreground="{StaticResource Face}"
+                                                   FontSize="15" FontWeight="SemiBold" TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </Border>
                             </Grid>
                             <Viewbox Stretch="Uniform" MaxHeight="309">
                                 <Canvas Width="480" Height="291">
