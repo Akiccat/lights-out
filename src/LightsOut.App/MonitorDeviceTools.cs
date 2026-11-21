@@ -15,6 +15,12 @@ public sealed partial class MonitorPanel
 
     private async Task<string> DeviceFileAsync(string name)
     {
+        if (adb.Device == null)
+        {
+            var id = display?.DeviceId ?? throw new IOException("请先在连接设置中选择显示器。");
+            var wiredKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("DDC/" + id)));
+            return Path.Combine(ProductPaths.Root, "local", "monitor", "devices", wiredKey, name + ".json");
+        }
         if (deviceKey == null)
         {
             var serial = await adb.ShellAsync(["getprop", "ro.serialno"], Token);
@@ -42,18 +48,33 @@ public sealed partial class MonitorPanel
         }))), 2);
         Heading("声音");
         Buttons([("音量 −", () => KeyAsync("VOLUME_DOWN")), ("静音", () => KeyAsync("VOLUME_MUTE")), ("音量 +", () => KeyAsync("VOLUME_UP"))]);
-        string volume;
-        try { volume = await adb.ShellAsync(["cmd","media_session","volume","--stream","3","--get"], Token); }
-        catch (IOException) { volume = ""; }
-        var range = Regex.Match(volume, @"(?i)volume is (\d+) in range \[(\d+)\.\.(\d+)\]");
-        if (range.Success && int.TryParse(range.Groups[1].Value, out var level) &&
-            int.TryParse(range.Groups[2].Value, out var min) && int.TryParse(range.Groups[3].Value, out var max) && max > min && level >= min && level <= max)
-            Range("媒体音量", min, max, level, async v =>
+        if (await ReadVolumeAsync() is { } volume)
+            Range("媒体音量", volume.Min, volume.Max, volume.Value, async v =>
             {
-                await adb.ShellAsync(["cmd","media_session","volume","--stream","3","--set",v.ToString()], Token);
+                int actual = await WriteVolumeAsync(v);
                 await RenderAsync();
+                Notice.Text = $"媒体音量 · {actual}";
             });
+    }
 
+    private async Task<(int Min, int Value, int Max)?> ReadVolumeAsync()
+    {
+        string output;
+        try { output = await adb.ShellAsync(["cmd","media_session","volume","--stream","3","--get"], Token); }
+        catch (IOException) { return null; }
+        var range = Regex.Match(output, @"(?i)volume is (\d+) in range \[(\d+)\.\.(\d+)\]");
+        if (range.Success && int.TryParse(range.Groups[1].Value, out var level) &&
+            int.TryParse(range.Groups[2].Value, out var min) && int.TryParse(range.Groups[3].Value, out var max)
+            && max > min && level >= min && level <= max) return (min, level, max);
+        return null;
+    }
+
+    private async Task<int> WriteVolumeAsync(int level)
+    {
+        var current = await ReadVolumeAsync();
+        if (current is not { } v || level < v.Min || level > v.Max) throw new IOException("媒体音量超出设备当前范围。");
+        if (level != v.Value) await adb.ShellAsync(["cmd","media_session","volume","--stream","3","--set",level.ToString()], Token);
+        return (await ReadVolumeAsync())?.Value ?? throw new IOException("显示器未回读媒体音量。");
     }
 
     private void ConfirmButton(string label, string explanation, Func<Task> action)
@@ -137,71 +158,5 @@ public sealed partial class MonitorPanel
             await File.WriteAllLinesAsync(path, history.Prepend($"显示器 {adb.Device}"), Token);
             Notice.Text = "记录已保存到 " + path;
         }));
-    }
-
-    private async Task AddPicturePresetsAsync(Dictionary<string,int> values)
-    {
-        if (values.Count == 0) return;
-        var file = await DeviceFileAsync("picture-presets");
-        var saved = File.Exists(file) ? JsonFiles.Read<Dictionary<string,Dictionary<string,int>>>(file) : [];
-        var editor = new Expander { Header = "手动画质预设", HorizontalAlignment = HorizontalAlignment.Stretch,
-            HorizontalContentAlignment = HorizontalAlignment.Stretch };
-        var container = new StackPanel { Spacing = 6 };
-        container.Children.Add(Label("保存画面模式、背光及基础画质参数。"));
-        var name = new TextBox { PlaceholderText = "新预设名称", MaxLength = 50 };
-        container.Children.Add(name);
-        container.Children.Add(ActionButton("保存当前值", async () =>
-        {
-            var title = name.Text.Trim();
-            if (title.Length == 0 || saved.ContainsKey(title)) throw new ArgumentException("请输入新的预设名称。");
-            var current = await PictureSettings.ReadAsync(adb, PictureSettings.Picture, Token);
-            var valid = PictureSettings.Picture.Where(f => current.TryGetValue(f.Key, out var v) && f.Accepts(v)).ToDictionary(f => f.Key, f => current[f.Key]);
-            if (valid.Count == 0) throw new IOException("没有可保存的画质参数。");
-            saved.Add(title, valid); JsonFiles.Write(file, saved); await RenderAsync(); Notice.Text = "已保存「" + title + "」。";
-        }));
-        if (saved.Count > 0)
-        {
-            var list = new ComboBox { ItemsSource = saved.Keys.ToArray(), PlaceholderText = "选择已保存的预设", HorizontalAlignment = HorizontalAlignment.Stretch };
-            container.Children.Add(list);
-            container.Children.Add(ActionButton("应用所选画质", async () =>
-            {
-                if (list.SelectedItem is not string title) throw new ArgumentException("请先选择预设。");
-                var fields = PictureSettings.Picture.Where(f => saved[title].TryGetValue(f.Key, out var v) && f.Accepts(v)).ToArray();
-                var previous = await PictureSettings.ReadAsync(adb, fields, Token);
-                if (fields.Length == 0 || fields.Any(f => !previous.TryGetValue(f.Key, out var v) || !f.Accepts(v)))
-                    throw new IOException("当前模式无法完整读取该预设的参数。");
-                var backup = await DeviceFileAsync("before-preset");
-                var originals = File.Exists(backup) ? JsonFiles.Read<Dictionary<string,int>>(backup) : [];
-                foreach (var (key, value) in previous) originals.TryAdd(key, value);
-                JsonFiles.Write(backup, originals);
-                try { await ApplyValuesAsync(fields, saved[title]); }
-                finally { if (!lifetime.IsCancellationRequested) await RenderAsync(); }
-                Notice.Text = "已应用并回读「" + title + "」。";
-            }));
-            var delete = ActionButton("删除所选预设", async () =>
-            {
-                if (list.SelectedItem is not string title) throw new ArgumentException("请先选择预设。");
-                saved.Remove(title); JsonFiles.Write(file, saved); await RenderAsync(); Notice.Text = $"已删除「{title}」。";
-            });
-            container.Children.Add(delete);
-        }
-        var baseline = await DeviceFileAsync("before-preset");
-        if (File.Exists(baseline)) container.Children.Add(ActionButton("恢复应用预设前的画质", async () =>
-        {
-            var before = JsonFiles.Read<Dictionary<string,int>>(baseline);
-            await ApplyValuesAsync(PictureSettings.Picture.Where(f => before.ContainsKey(f.Key)), before);
-            File.Delete(baseline); await RenderAsync(); Notice.Text = "已恢复预设前的画质。";
-        }));
-        editor.Content = container; ToolsList.Children.Add(editor);
-    }
-
-    private async Task ApplyValuesAsync(IEnumerable<PictureControl> fields, Dictionary<string,int> values)
-    {
-        foreach (var field in fields)
-        {
-            if (await PictureSettings.WriteAsync(adb, field, values[field.Key], Token) != values[field.Key])
-                throw new IOException($"显示器没有确认「{field.Label}」。可在手动画质预设中恢复原值。");
-            if (field.Key == "picture_mode") await Task.Delay(800, Token);
-        }
     }
 }

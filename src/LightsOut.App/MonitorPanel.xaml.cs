@@ -13,24 +13,98 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 {
     private readonly MonitorAdb adb = new();
     private readonly CancellationTokenSource lifetime = new();
-    private readonly DisplayInfo? display;
+    private static readonly string WiredChoice = Path.Combine(ProductPaths.Root, "local", "monitor", "wired-display.json");
+    private DisplayInfo? display;
+    private string? wiredDeviceId;
+    private string? wirelessModel, lastAddress;
+    private bool selectingDisplay;
+    private ContentDialog? openDialog;
     private readonly Microsoft.UI.WindowId owner;
     private readonly Queue<string> history = new();
     private bool working;
     private CancellationToken Token => lifetime.Token;
 
-    internal MonitorPanel(DisplayInfo? display, Microsoft.UI.WindowId owner)
+    internal MonitorPanel(Microsoft.UI.WindowId owner)
     {
-        this.display = display;
         this.owner = owner;
         InitializeComponent();
         if (File.Exists(MonitorAdb.AddressFile))
         {
-            try { Address.Text = JsonFiles.Read<string>(MonitorAdb.AddressFile); }
+            try { Address.Text = lastAddress = JsonFiles.Read<string>(MonitorAdb.AddressFile); }
+            catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { }
+        }
+        if (File.Exists(WiredChoice))
+        {
+            try { wiredDeviceId = JsonFiles.Read<string>(WiredChoice); }
             catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { }
         }
         ShowInstallState();
-        Loaded += (_, _) => Section.SelectedIndex = 0;
+        Loaded += FirstLoad;
+        PageRoot.SizeChanged += (_, e) => ConnectionLabel.Visibility = e.NewSize.Width < 650 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void FirstLoad(object sender, RoutedEventArgs e)
+    {
+        Loaded -= FirstLoad;
+        try { LoadWiredDisplays(); }
+        catch (Exception ex) { Notice.Text = ex.Message; }
+        Section.SelectedIndex = 0;
+    }
+
+    private void LoadWiredDisplays()
+    {
+        selectingDisplay = true;
+        try
+        {
+            var devices = DesktopCatalog.Displays();
+            display = devices.FirstOrDefault(d => d.DeviceId == (wiredDeviceId ?? display?.DeviceId))
+                ?? devices.FirstOrDefault(d => d.IsPrimary) ?? devices.FirstOrDefault();
+            var items = devices.Select(d => new ComboBoxItem { Tag = d,
+                Content = $"{d.FriendlyName} · {d.Bounds.Width} × {d.Bounds.Height} · {d.DeviceName.Split('\\').Last()}" }).ToArray();
+            WiredDisplays.ItemsSource = items;
+            WiredDisplays.SelectedItem = items.FirstOrDefault(i => ((DisplayInfo)i.Tag).DeviceId == display?.DeviceId);
+        }
+        finally { selectingDisplay = false; }
+        ShowDevice();
+    }
+
+    private void ShowDevice()
+    {
+        DeviceTitle.Text = adb.Device != null ? wirelessModel ?? "无线显示器" : display?.FriendlyName ?? "未选择显示器";
+        DeviceDetail.Text = adb.Device != null ? $"无线调试已连接 · {adb.Device}" :
+            display != null ? $"显示线 · {display.Bounds.Width} × {display.Bounds.Height} · {display.DeviceName.Split('\\').Last()}" : "打开连接设置选择设备";
+        Reconnect.Visibility = adb.Device == null && MonitorAdb.Installed && !string.IsNullOrWhiteSpace(lastAddress)
+            ? Visibility.Visible : Visibility.Collapsed;
+        if (lastAddress != null) ToolTipService.SetToolTip(Reconnect, lastAddress);
+        WiredDisplays.IsEnabled = adb.Device == null;
+        DisconnectButton.Visibility = adb.Device != null ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private async void ConnectionSettings_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    {
+        if (Network.Visibility == Visibility.Collapsed)
+        {
+            var previous = display?.DeviceId;
+            LoadWiredDisplays();
+            Network.Visibility = Visibility.Visible;
+            PageScroll.ChangeView(null, 0, null, true);
+            if (adb.Device == null && previous != display?.DeviceId) await RenderAsync();
+        }
+        else Network.Visibility = Visibility.Collapsed;
+    });
+
+    private async void WiredDisplayChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (selectingDisplay || adb.Device != null || WiredDisplays.SelectedItem is not ComboBoxItem { Tag: DisplayInfo chosen }) return;
+        await WorkAsync(async () =>
+        {
+            display = chosen;
+            wiredDeviceId = chosen.DeviceId;
+            selectedPreset = null;
+            ShowDevice();
+            await RenderAsync();
+            JsonFiles.Write(WiredChoice, chosen.DeviceId);
+        });
     }
 
     private void ShowInstallState()
@@ -43,12 +117,24 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         if (working || lifetime.IsCancellationRequested) return;
         working = true;
-        IsEnabled = false;
+        ReadProgress.Visibility = Visibility.Visible;
+        ReadProgress.IsActive = true;
+        PageScroll.IsEnabled = Section.IsEnabled = Reconnect.IsEnabled = ConnectionButton.IsEnabled = SavePreset.IsEnabled = false;
         try { await action(); }
         catch (Exception ex) when (!lifetime.IsCancellationRequested)
         { Notice.Text = ex.Message; }
         catch (Exception) when (lifetime.IsCancellationRequested) { }
-        finally { working = false; if (!lifetime.IsCancellationRequested) IsEnabled = true; }
+        finally
+        {
+            working = false;
+            if (!lifetime.IsCancellationRequested)
+            {
+                ReadProgress.IsActive = false;
+                ReadProgress.Visibility = Visibility.Collapsed;
+                PageScroll.IsEnabled = Section.IsEnabled = Reconnect.IsEnabled = ConnectionButton.IsEnabled = true;
+                SavePreset.IsEnabled = adb.Device != null || display != null;
+            }
+        }
     }
 
     private async void Discover_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -70,30 +156,38 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         Notice.Text = "正在下载并校验 Google 连接组件…";
         await MonitorAdb.InstallAsync(Token);
-        ShowInstallState(); Notice.Text = "连接组件已就绪。";
+        ShowInstallState(); ShowDevice(); Notice.Text = "连接组件已就绪。";
     });
 
     private async void Connect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
-        Network.Header = "连接显示器";
         deviceKey = null;
-        DisconnectButton.Visibility = Visibility.Collapsed;
+        selectedPreset = null;
+        if (ReferenceEquals(sender, Reconnect) && lastAddress != null) Address.Text = lastAddress;
         ToolsList.Children.Clear();
         Notice.Text = "正在连接。首次连接请在显示器上允许这台电脑调试。";
-        var model = await adb.ConnectAsync(Address.Text, Token);
-        JsonFiles.Write(MonitorAdb.AddressFile, adb.Device!);
-        Network.Header = $"{model} · {adb.Device}";
-        DisconnectButton.Visibility = Visibility.Visible;
-        Network.IsExpanded = false;
+        try { wirelessModel = await adb.ConnectAsync(Address.Text, Token); }
+        catch
+        {
+            ShowDevice();
+            Network.Visibility = Visibility.Visible;
+            await RenderAsync();
+            throw;
+        }
+        lastAddress = adb.Device!;
+        JsonFiles.Write(MonitorAdb.AddressFile, lastAddress);
+        ShowDevice();
+        Network.Visibility = Visibility.Collapsed;
         await RenderAsync();
     });
 
     private async void Disconnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
         adb.Dispose();
+        wirelessModel = null;
+        ShowDevice();
         deviceKey = null;
         DisconnectButton.Visibility = Visibility.Collapsed;
-        Network.Header = "连接显示器";
         await RenderAsync();
         Notice.Text = "已断开无线调试连接。";
     });
@@ -106,12 +200,41 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Notice.Text = "配对成功。请在上方输入无线调试主页上的连接端口，再点「连接」。";
     });
 
-    private async void Section_Changed(object sender, SelectionChangedEventArgs e) => await WorkAsync(RenderAsync);
+    private async void Section_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (PageScroll == null) return;
+        PageScroll.ChangeView(null, 0, null, true);
+        await WorkAsync(RenderAsync);
+    }
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
+        if (adb.Device == null) LoadWiredDisplays();
         adb.InvalidateCapabilities();
         await RenderAsync();
     });
+
+    private void ControlRow(string title, FrameworkElement control)
+    {
+        var row = new Grid { ColumnSpacing = 16, RowSpacing = 3 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+        row.ColumnDefinitions.Add(new ColumnDefinition());
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        var label = Label(title);
+        row.Children.Add(label);
+        Grid.SetColumn(control, 1);
+        row.Children.Add(control);
+        row.SizeChanged += (_, e) =>
+        {
+            bool stacked = e.NewSize.Width < 425;
+            Grid.SetColumn(control, stacked ? 0 : 1);
+            Grid.SetRow(control, stacked ? 1 : 0);
+            Grid.SetColumnSpan(control, stacked ? 2 : 1);
+        };
+        ToolsList.Children.Add(new Border { Child = row, Padding = new Thickness(0, 6, 0, 7),
+            BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                global::Windows.UI.Color.FromArgb(255, 228, 219, 198)) });
+    }
 
     private static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center,
         TextWrapping = TextWrapping.Wrap };
@@ -152,11 +275,12 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private void Range(string title, int min, int max, int current, Func<int, Task> apply, int step = 1)
     {
-        var label = Label($"{title}  {current}");
+        var valueLabel = Label(current.ToString());
+        valueLabel.HorizontalAlignment = HorizontalAlignment.Right;
         var slider = new Slider { Minimum = min, Maximum = max, Value = current, StepFrequency = step,
             VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(slider, title);
-        slider.ValueChanged += (_, e) => label.Text = $"{title}  {e.NewValue:0}";
+        slider.ValueChanged += (_, e) => valueLabel.Text = $"{e.NewValue:0}";
         int committed = current;
         async Task CommitAsync()
         {
@@ -177,14 +301,25 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown)
                 await CommitAsync();
         }), true);
-        ToolsList.Children.Add(label);
-        ToolsList.Children.Add(slider);
+        var editor = new Grid { ColumnSpacing = 9 };
+        editor.ColumnDefinitions.Add(new ColumnDefinition());
+        editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        editor.Children.Add(slider);
+        Grid.SetColumn(valueLabel, 1);
+        editor.Children.Add(valueLabel);
+        ControlRow(title, editor);
     }
 
     private async Task RenderAsync()
     {
         ToolsList.Children.Clear();
+        SectionTitle.Text = Section.SelectedItem as string ?? "画质";
         Notice.Text = "正在读取…";
+        if (Section.SelectedIndex == 6)
+        {
+            await RenderPresetsAsync();
+            return;
+        }
         if (adb.Device == null)
         {
             if (Section.SelectedIndex == 0 && display != null)
@@ -198,7 +333,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                         Range(name, (int)value.Min, (int)value.Max, (int)value.Current, async target =>
                         {
                             var read = await Task.Run(() => MonitorPicture.Set(display, brightness, (uint)target), Token);
-                            await RenderAsync();
+                            if (read.Current != target) await RenderAsync();
                             Notice.Text = $"{name} · 显示器回读 {read.Current}";
                         });
                     }
@@ -211,7 +346,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             return;
         }
 
-        Notice.Text = "";
+        Notice.Text = $"已连接 · {wirelessModel}";
         int page = Section.SelectedIndex;
         if (page is 0 or 1)
         {
@@ -219,30 +354,40 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Dictionary<string,int> values;
             try { values = await PictureSettings.ReadAsync(adb, fields, Token); }
             catch (IOException ex) { values = []; Notice.Text = ex.Message; }
-            var watched = page == 1 ? await adb.ObservedSettingsAsync(Token) : null;
-            foreach (var field in fields)
-            {
-                if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
-                else if (field.AllowFirstSelection && watched!.Contains(field.Key)) Setting(field, null);
-            }
             if (page == 0)
             {
+                void Group(string title, params string[] keys)
+                {
+                    var controls = keys.Where(values.ContainsKey).ToArray();
+                    if (controls.Length == 0) return;
+                    Heading(title);
+                    foreach (var key in controls) Setting(PictureSettings.Picture.Single(f => f.Key == key), values[key]);
+                }
+                Group("画面与亮度", "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming");
+                Group("色彩", "picture_color_temperature", "picture_saturation", "picture_hue");
                 if (values.TryGetValue("picture_color_temperature", out var temperature) && temperature == 3)
                 {
                     var gains = await PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, Token);
                     foreach (var field in PictureSettings.ColorGain)
                         if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
                 }
-                try { await AddPicturePresetsAsync(values); }
-                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
-                { Notice.Text = $"手动预设读取失败。{ex.Message}"; }
+                Group("细节与运动", "picture_contrast", "picture_brightness", "picture_sharpness", "tv_picture_advance_video_mjc_effect");
                 await CompanionSectionAsync(false);
             }
-            else ToolsList.Children.Add(Label("当前可直接设置的游戏辅助已列出。320 Hz 和 FreeSync 暂无已确认的直调接口。"));
+            else
+            {
+                var watched = await adb.ObservedSettingsAsync(Token);
+                foreach (var field in fields)
+                {
+                    if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
+                    else if (field.AllowFirstSelection && watched.Contains(field.Key)) Setting(field, null);
+                }
+                ToolsList.Children.Add(Label("320 Hz 和 FreeSync 暂无已确认的直调接口。"));
+            }
         }
         else if (page == 2) await CompanionSectionAsync(true);
         else if (page == 3) await SourcesAsync();
-        else if (page == 4) { Heading("显示器遥控器"); Remote(); }
+        else if (page == 4) Remote();
         else if (page == 5) await DeviceToolsAsync();
     }
 
@@ -310,7 +455,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         {
             if (write != null) { await write(value); return; }
             var read = await PictureSettings.WriteAsync(adb, field, value, Token);
-            await RenderAsync();
+            if (read != value || field.Key is Mode or Temperature or "tv_picture_light_sensor") await RenderAsync();
             Notice.Text = read == value ? $"{field.Label} · 设置回读 {ChoiceLabel(field, read)}" :
                 $"显示器没有接受所选值。{field.Label}仍为 {ChoiceLabel(field, read)}。";
         }
@@ -320,16 +465,23 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 PictureSettings.ColorGain.Contains(field) ? 10 : 1);
             return;
         }
-        var choice = new ComboBox { Header = field.Label, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var choice = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var option in field.Choices) choice.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value });
         choice.SelectedItem = choice.Items.Cast<ComboBoxItem>().SingleOrDefault(x => (int)x.Tag == current);
-        choice.PlaceholderText = current.HasValue ? $"设备值 {current}" : "尚未设置";
+        if (choice.SelectedItem == null && current.HasValue)
+        {
+            var firmware = new ComboBoxItem { Content = $"当前固件档位 · {current}", Tag = current.Value, IsEnabled = false };
+            choice.Items.Add(firmware);
+            choice.SelectedItem = firmware;
+        }
+        choice.PlaceholderText = "尚未设置";
         choice.SelectionChanged += async (_, _) =>
         {
             if (choice.SelectedItem is ComboBoxItem item)
                 await WorkAsync(async () => { try { await Apply((int)item.Tag); } catch { await RenderAsync(); throw; } });
         };
-        ToolsList.Children.Add(choice);
+        AutomationProperties.SetName(choice, field.Label);
+        ControlRow(field.Label, choice);
     }
 
     private async Task ShowMenuAsync()
@@ -368,6 +520,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     public void Dispose()
     {
         lifetime.Cancel();
+        openDialog?.Hide();
         adb.Dispose();
     }
 }

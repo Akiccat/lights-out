@@ -1,40 +1,100 @@
 <UserControl x:Class="LightsOut.App.MonitorPanel"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel Spacing="10">
-        <Expander x:Name="Network" Header="连接显示器" IsExpanded="True" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-            <StackPanel Spacing="8">
-                <TextBlock Text="电脑和显示器需在同一局域网，并在显示器上开启 ADB 调试。" TextWrapping="Wrap"/>
-                <Grid ColumnSpacing="6">
-                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                    <TextBox x:Name="Address" PlaceholderText="IP 或 IP:端口" AutomationProperties.Name="显示器网络地址"/>
-                    <Button Grid.Column="1" Content="查找" Click="Discover_Click"/>
-                    <Button x:Name="ConnectButton" Grid.Column="2" Content="连接" Click="Connect_Click"/>
-                </Grid>
-                <ComboBox x:Name="Found" Visibility="Collapsed" HorizontalAlignment="Stretch" PlaceholderText="选择附近的显示器" SelectionChanged="Found_Changed"/>
-                <Button x:Name="DisconnectButton" Content="断开连接" Visibility="Collapsed" Click="Disconnect_Click"/>
-                <StackPanel x:Name="Installer" Spacing="4">
-                    <HyperlinkButton Content="Google Android SDK 使用条款" NavigateUri="https://developer.android.com/studio/terms"/>
-                    <Button Content="同意条款并下载 ADB（约 8 MB）" Click="Install_Click"/>
-                </StackPanel>
-                <Expander Header="使用配对码" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                    <StackPanel Spacing="6">
-                        <TextBox x:Name="PairAddress" PlaceholderText="显示器显示的配对 IP:端口" AutomationProperties.Name="配对地址"/>
-                        <PasswordBox x:Name="PairCode" PlaceholderText="6 位配对码" MaxLength="6"/>
-                        <Button x:Name="Pair" Content="配对" Click="Pair_Click"/>
+    <Grid x:Name="PageRoot" MaxWidth="1280">
+        <Grid.Resources>
+            <Style x:Key="Card" TargetType="Border">
+                <Setter Property="Background" Value="#FBF6E7"/><Setter Property="BorderBrush" Value="#C5BCA4"/>
+                <Setter Property="BorderThickness" Value="1"/><Setter Property="CornerRadius" Value="12"/>
+                <Setter Property="Padding" Value="18,14"/>
+            </Style>
+        </Grid.Resources>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <StackPanel Padding="22,16,22,7" Spacing="10">
+            <Grid Padding="0" ColumnSpacing="8">
+                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                <TextBlock Text="显示器工具" FontSize="26" VerticalAlignment="Center"/>
+                <Button x:Name="SavePreset" Grid.Column="1" Style="{StaticResource AccentButtonStyle}" Click="SavePreset_Click"
+                        AutomationProperties.Name="保存显示器预设" VerticalAlignment="Center">
+                    <StackPanel Spacing="7" Orientation="Horizontal"><FontIcon Glyph="&#xE74E;" FontSize="14"/><TextBlock Text="保存预设"/></StackPanel>
+                </Button>
+            </Grid>
+            <Border Background="#234438" CornerRadius="12" Padding="16,12">
+                <Grid ColumnSpacing="12">
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <FontIcon Glyph="&#xE7F4;" FontSize="24" Foreground="#F3D994"/>
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Spacing="2">
+                        <TextBlock x:Name="DeviceTitle" Text="当前显示器" FontSize="17" Foreground="#FFF9EA" TextTrimming="CharacterEllipsis"/>
+                        <TextBlock x:Name="DeviceDetail" FontSize="12" Foreground="#D6E6D7" TextWrapping="Wrap"/>
                     </StackPanel>
-                </Expander>
+                    <StackPanel x:Name="ConnectionActions" Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <Button x:Name="Reconnect" Content="连接上次设备" Click="Connect_Click" Visibility="Collapsed"/>
+                        <Button x:Name="ConnectionButton" Click="ConnectionSettings_Click" AutomationProperties.Name="连接设置" ToolTipService.ToolTip="连接设置">
+                            <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE713;" FontSize="15"/><TextBlock x:Name="ConnectionLabel" Text="连接设置"/></StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+            </Border>
+            <ListView x:Name="Section" SelectionMode="Single" SelectionChanged="Section_Changed" AutomationProperties.Name="显示器工具分类"
+                      ScrollViewer.HorizontalScrollMode="Disabled" ScrollViewer.VerticalScrollMode="Disabled"
+                      ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Disabled">
+                <ListView.ItemsPanel><ItemsPanelTemplate><ItemsWrapGrid Orientation="Horizontal" ItemWidth="94" ItemHeight="38"/></ItemsPanelTemplate></ListView.ItemsPanel>
+                <ListView.ItemContainerStyle><Style TargetType="ListViewItem">
+                    <Setter Property="Padding" Value="6,3"/><Setter Property="MinWidth" Value="0"/>
+                    <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="CornerRadius" Value="7"/>
+                </Style></ListView.ItemContainerStyle>
+                <x:String>画质</x:String><x:String>游戏辅助</x:String><x:String>屏幕灯</x:String><x:String>输入与声音</x:String>
+                <x:String>遥控器</x:String><x:String>设备维护</x:String><x:String>我的预设</x:String>
+            </ListView>
+        </StackPanel>
+        <ScrollViewer x:Name="PageScroll" Grid.Row="1" HorizontalScrollMode="Disabled" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel Padding="22,0,22,18" Spacing="12">
+                <Border x:Name="Network" Style="{StaticResource Card}" Visibility="Collapsed">
+                    <StackPanel Spacing="10">
+                        <TextBlock Text="连接设置" FontSize="17"/>
+                        <ComboBox x:Name="WiredDisplays" Header="显示线连接的屏幕" HorizontalAlignment="Stretch"
+                                  SelectionChanged="WiredDisplayChanged"/>
+                        <TextBlock Text="无线调试" Margin="0,4,0,-4"/>
+                        <Grid ColumnSpacing="6">
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBox x:Name="Address" MinWidth="0" PlaceholderText="显示器 IP 或 IP:端口" AutomationProperties.Name="显示器网络地址"/>
+                            <Button Grid.Column="1" Content="查找" Click="Discover_Click"/>
+                            <Button x:Name="ConnectButton" Grid.Column="2" Content="连接" Click="Connect_Click"/>
+                        </Grid>
+                        <ComboBox x:Name="Found" Visibility="Collapsed" HorizontalAlignment="Stretch" PlaceholderText="选择附近的显示器" SelectionChanged="Found_Changed"/>
+                        <Button x:Name="DisconnectButton" Content="断开无线连接" Visibility="Collapsed" Click="Disconnect_Click"/>
+                        <StackPanel x:Name="Installer" Spacing="4">
+                            <HyperlinkButton Content="Google Android SDK 使用条款" NavigateUri="https://developer.android.com/studio/terms"/>
+                            <Button Content="同意条款并下载 ADB（约 8 MB）" Click="Install_Click"/>
+                        </StackPanel>
+                        <Expander Header="使用配对码" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="6">
+                                <TextBox x:Name="PairAddress" PlaceholderText="配对 IP:端口" AutomationProperties.Name="配对地址"/>
+                                <PasswordBox x:Name="PairCode" PlaceholderText="6 位配对码" MaxLength="6"/>
+                                <Button x:Name="Pair" Content="配对" Click="Pair_Click"/>
+                            </StackPanel>
+                        </Expander>
+                    </StackPanel>
+                </Border>
+                <Border Style="{StaticResource Card}">
+                    <StackPanel Spacing="9">
+                        <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                            <TextBlock x:Name="SectionTitle" FontSize="20" VerticalAlignment="Center"/>
+                            <Button Grid.Column="1" x:Name="RefreshPage" Content="刷新" Click="Refresh_Click"/>
+                        </Grid>
+                        <StackPanel x:Name="ToolsList" Spacing="6"/>
+                    </StackPanel>
+                </Border>
             </StackPanel>
-        </Expander>
-        <Grid ColumnSpacing="8">
-            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-            <ComboBox x:Name="Section" HorizontalAlignment="Stretch" AutomationProperties.Name="工具分类" SelectionChanged="Section_Changed">
-                <ComboBoxItem Content="画质"/><ComboBoxItem Content="游戏辅助"/><ComboBoxItem Content="屏幕灯"/>
-                <ComboBoxItem Content="信号源与声音"/><ComboBoxItem Content="遥控器"/><ComboBoxItem Content="设备工具"/>
-            </ComboBox>
-            <Button Grid.Column="1" Content="刷新" Click="Refresh_Click"/>
-        </Grid>
-        <TextBlock x:Name="Notice" TextWrapping="Wrap" IsTextSelectionEnabled="True" AutomationProperties.LiveSetting="Polite"/>
-        <StackPanel x:Name="ToolsList" Spacing="8"/>
-    </StackPanel>
+        </ScrollViewer>
+        <Border Grid.Row="2" Background="#F6EFD9" BorderBrush="#C5BCA4" BorderThickness="0,1,0,0" Padding="22,9">
+            <Grid ColumnSpacing="9">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                <ProgressRing x:Name="ReadProgress" Height="16" Width="16" Visibility="Collapsed"/>
+                <TextBlock x:Name="Notice" Grid.Column="1" TextWrapping="Wrap" IsTextSelectionEnabled="True"
+                           VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+            </Grid>
+        </Border>
+    </Grid>
 </UserControl>

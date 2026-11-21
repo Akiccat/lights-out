@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
     private WindowInfo? Game => (Games.SelectedItem as ComboBoxItem)?.Tag as WindowInfo;
     private LayoutRequest? request;
     private string? inputError;
+    private MonitorPanel? monitorPage;
     private Alignment alignment;
     private RelativePosition? freePosition;
 
@@ -34,12 +35,20 @@ public sealed partial class MainWindow : Window
         ConfigureConsole();
         var dpi = DesktopCatalog.WindowDpi(WinRT.Interop.WindowNative.GetWindowHandle(this));
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var width = Math.Min(work.Width, (int)Math.Round(1016 * dpi / 96d));
+        var width = Math.Min(work.Width, (int)Math.Round(1176 * dpi / 96d));
         var height = Math.Min(work.Height, (int)Math.Round(794 * dpi / 96d));
         AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
             work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
-        Closed += (_, _) => closed = true;
+        Closed += (_, _) => { closed = true; monitorPage?.Dispose(); };
+        ConsoleRoot.SizeChanged += (_, e) =>
+        {
+            bool compact = e.NewSize.Width < 900;
+            RailColumn.Width = new GridLength(compact ? 96 : 158);
+            ScaleNavLabel.Orientation = MonitorNavLabel.Orientation = compact ? Orientation.Vertical : Orientation.Horizontal;
+            ScaleNavLabel.Spacing = MonitorNavLabel.Spacing = compact ? 4 : 10;
+        };
+        WorkspaceNav.SelectedIndex = 0;
         Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 760);
         var loadIssue = LoadSettings();
         for (var i = 0; i < positions.Length; i++)
@@ -270,17 +279,19 @@ public sealed partial class MainWindow : Window
     {
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
     }
-    private async void MonitorTools_Click(object sender, RoutedEventArgs e)
+    private void WorkspaceChanged(object sender, SelectionChangedEventArgs e)
     {
-        using var panel = new MonitorPanel(Monitor, AppWindow.Id);
-        var dialog = new ContentDialog { XamlRoot = Body.XamlRoot, RequestedTheme = Body.ActualTheme,
-            Title = "显示器工具", Content = panel, CloseButtonText = "关闭" };
-        void WindowClosed(object s, WindowEventArgs args) => dialog.Hide();
-        Closed += WindowClosed;
-        try { await dialog.ShowAsync(); }
-        catch (Exception ex) { if (!closed) Status.Text = ex.Message; }
-        finally { Closed -= WindowClosed; }
+        if (ScaleWorkspace == null) return;
+        bool monitor = WorkspaceNav.SelectedIndex == 1;
+        if (monitor && monitorPage == null)
+        {
+            monitorPage = new MonitorPanel(AppWindow.Id);
+            MonitorHost.Content = monitorPage;
+        }
+        ScaleWorkspace.Visibility = ScaleFooter.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
+        MonitorHost.Visibility = monitor ? Visibility.Visible : Visibility.Collapsed;
     }
+
     private void Edited(object sender, SelectionChangedEventArgs e) => Preview();
     private void ClipEdited(object sender, RoutedEventArgs e) => Preview();
     private void DisplayChanged(object sender, SelectionChangedEventArgs e)

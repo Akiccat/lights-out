@@ -23,7 +23,8 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
 
-        <Grid Height="56" Background="#F3ECD9" Padding="23,0,0,0" IsHitTestVisible="False">
+        <Grid.ColumnDefinitions><ColumnDefinition x:Name="RailColumn" Width="158"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Grid Grid.ColumnSpan="2" Height="56" Background="#F3ECD9" Padding="23,0,0,0" IsHitTestVisible="False">
             <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="0,0,144,0">
                 <Image x:Name="TitleMark" Width="32" Height="32" AutomationProperties.AccessibilityView="Raw"/>
                 <StackPanel VerticalAlignment="Center" Spacing="2">
@@ -39,7 +40,29 @@
             <Border Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
         </Grid>
 
-        <ScrollViewer Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+        <Border Grid.Row="1" Grid.RowSpan="2" Background="#ECE4D0" BorderBrush="{StaticResource Edge}" BorderThickness="0,0,1,0" Padding="6,16">
+            <ListView x:Name="WorkspaceNav" SelectionChanged="WorkspaceChanged" SelectionMode="Single" AutomationProperties.Name="工作区导航"
+                      HorizontalContentAlignment="Stretch" VerticalAlignment="Top">
+                <ListView.ItemContainerStyle>
+                    <Style TargetType="ListViewItem">
+                        <Setter Property="HorizontalContentAlignment" Value="Center"/><Setter Property="MinHeight" Value="48"/>
+                        <Setter Property="Padding" Value="4,9"/><Setter Property="Margin" Value="0,0,0,4"/>
+                        <Setter Property="CornerRadius" Value="8"/>
+                    </Style>
+                </ListView.ItemContainerStyle>
+                <ListViewItem AutomationProperties.Name="窗口缩放"><StackPanel x:Name="ScaleNavLabel" Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xE740;" FontSize="18"/><TextBlock Text="窗口缩放" VerticalAlignment="Center"/>
+                </StackPanel></ListViewItem>
+                <ListViewItem AutomationProperties.Name="显示器工具"><StackPanel x:Name="MonitorNavLabel" Orientation="Horizontal" Spacing="10">
+                    <FontIcon Glyph="&#xE7F4;" FontSize="18"/><TextBlock Text="显示器工具" VerticalAlignment="Center"/>
+                </StackPanel></ListViewItem>
+            </ListView>
+        </Border>
+        <ContentControl x:Name="MonitorHost" Grid.Column="1" Grid.Row="1" Grid.RowSpan="2" Visibility="Collapsed"
+                        HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False"/>
+        <ScrollViewer x:Name="ScaleWorkspace" Grid.Column="1" Grid.Row="1" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto">
+            <StackPanel>
+            <TextBlock Text="窗口缩放" FontSize="26" Margin="22,18,22,0"/>
             <Grid x:Name="Body" Padding="22,16,22,16" ColumnSpacing="16" RowSpacing="14">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition x:Name="LeftCol" Width="1*"/><ColumnDefinition x:Name="RightCol" Width="1.08*"/></Grid.ColumnDefinitions>
@@ -55,11 +78,7 @@
                             </Grid>
                             <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择窗口模式的游戏" HorizontalAlignment="Stretch"
                                       ToolTipService.ToolTip="应用前请先在游戏中切换到窗口模式" SelectionChanged="Edited"/>
-                            <Grid ColumnSpacing="8">
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-                                <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
-                                <Button Grid.Column="1" Content="显示器工具" VerticalAlignment="Bottom" Click="MonitorTools_Click"/>
-                            </Grid>
+                            <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="显示器对角线" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
@@ -214,8 +233,9 @@
                     </Grid>
                 </StackPanel>
             </Grid>
+            </StackPanel>
         </ScrollViewer>
-        <Border Grid.Row="2" Background="#F6EFD9" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Edge}" Padding="24,12">
+        <Border x:Name="ScaleFooter" Grid.Column="1" Grid.Row="2" Background="#F6EFD9" BorderThickness="0,1,0,0" BorderBrush="{StaticResource Edge}" Padding="24,12">
             <Grid x:Name="CommandDeck" RowSpacing="6" ColumnSpacing="12">
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
