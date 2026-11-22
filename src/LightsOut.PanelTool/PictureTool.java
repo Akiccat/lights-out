@@ -25,6 +25,7 @@ import java.nio.charset.StandardCharsets;
  *       or flash, which is why the television's own brightness key walks in small steps.
  */
 public final class PictureTool {
+    private static final int READ_TIMEOUT_MILLIS = 2500;
     private static final String CONFIG_JAR = "/system/framework/mitvmiddlewareimpl.jar";
     private static final String CONFIG_APK = "/system_ext/priv-app/TvServices/TvServices.apk";
     private static final String NATIVE_LIBS = "/vendor/lib64:/system/lib64:/system_ext/lib64";
@@ -35,6 +36,15 @@ public final class PictureTool {
     private static Object userTemperature;
     private static Constructor<?> colorData;
     private static Method writeGains;
+
+    static final class ReadTimeout extends Exception {
+        final String reply;
+
+        ReadTimeout(String reply) {
+            super("Panel read timed out");
+            this.reply = reply;
+        }
+    }
 
     public static void main(String[] args) {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-picture.txt";
@@ -49,18 +59,24 @@ public final class PictureTool {
             }
             // The last argument is the result file; the command itself does not need it.
             PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
+        } catch (ReadTimeout timeout) {
+            try {
+                PanelIo.write(output, timeout.reply);
+            } finally {
+                PanelIo.killStalledProcess();
+            }
         } catch (Throwable failure) {
             PanelIo.finish(output, "error=" + describe(failure));
         }
     }
 
     /** Runs one command and returns its key/value result. Shared with the resident daemon. */
-    static String execute(String[] args) {
+    static String execute(String[] args) throws ReadTimeout {
         try {
             if ("ping".equals(args[0])) return "pong=1";
             if ("get".equals(args[0])) {
                 loadConfig();
-                String value = readBack(args[1]);
+                String value = readBack(args[1], "error=timeout");
                 return "?".equals(value) ? "error=timeout" : "value=" + value;
             }
             if ("set".equals(args[0])) {
@@ -70,7 +86,8 @@ public final class PictureTool {
                 // values and 1 for the ambient light switch.
                 int update = args.length >= 4 ? number(args, 3, 3) : 3;
                 int status = (Integer) configSet.invoke(null, -1, args[1], value, update);
-                return "applied=" + readBack(args[1]) + " status=" + status;
+                String statusField = " status=" + status;
+                return "applied=" + readBack(args[1], "applied=?" + statusField) + statusField;
             }
             if ("reset".equals(args[0])) {
                 loadConfig();
@@ -95,6 +112,8 @@ public final class PictureTool {
                 return "applied=" + applied + " target=" + target;
             }
             return "error=unknown_command";
+        } catch (ReadTimeout timeout) {
+            throw timeout;
         } catch (Throwable failure) {
             return "error=" + describe(failure);
         }
@@ -133,26 +152,18 @@ public final class PictureTool {
         return PanelLoader.vendor();
     }
 
-    /// <summary>
-    /// The vendor getter blocks forever for a few keys on this firmware, so the call runs on a
-    /// daemon thread and the main path gives up after a moment. A blocked read must not take the
-    /// whole command down with it.
-    /// </summary>
-    private static Thread pendingRead;
-
-    private static synchronized String readBack(String key) {
-        if (pendingRead != null && pendingRead.isAlive()) return "?";
+    // Only one command runs at a time. If native code misses the deadline, the caller
+    // publishes this command's result and terminates this VM with the reader still inside it.
+    private static String readBack(String key, String timeoutReply) throws ReadTimeout {
         final String[] holder = new String[1];
         Thread reader = new Thread(() -> {
             try { holder[0] = String.valueOf(configGet.invoke(null, -1, key)); }
             catch (Throwable unreadable) { holder[0] = "?"; }
-        });
+        }, "lightsout-picture-read");
         reader.setDaemon(true);
-        pendingRead = reader;
         reader.start();
-        try { reader.join(2500); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
-        if (reader.isAlive()) return "?";
-        pendingRead = null;
+        try { reader.join(READ_TIMEOUT_MILLIS); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        if (reader.isAlive()) throw new ReadTimeout(timeoutReply);
         return holder[0] == null ? "?" : holder[0];
     }
 

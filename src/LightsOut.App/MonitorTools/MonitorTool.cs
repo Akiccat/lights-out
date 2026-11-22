@@ -49,7 +49,7 @@ internal static class MonitorTool
         try
         {
             var result = await SendAsync([entry, .. arguments], token);
-            adb.PanelResident = true;
+            adb.PanelResident = result.GetValueOrDefault("resident") != "stopped";
             return result;
         }
         catch (Exception ex) when (Transient(ex, token))

@@ -43,7 +43,19 @@ final class PanelDaemon {
                         writer.flush();
                         break;
                     }
-                    String reply = line.isEmpty() ? "error=empty" : route(line.split(" "));
+                    String reply;
+                    try {
+                        reply = line.isEmpty() ? "error=empty" : route(line.split(" "));
+                    } catch (PictureTool.ReadTimeout timeout) {
+                        try {
+                            server.close();
+                            writer.write(timeout.reply + " resident=stopped\n");
+                            writer.flush();
+                        } finally {
+                            PanelIo.killStalledProcess();
+                        }
+                        return;
+                    }
                     writer.write(reply + "\n");
                     writer.flush();
                 }
@@ -64,7 +76,7 @@ final class PanelDaemon {
     }
 
     /** The first word names the entry class, the rest is that class's command. */
-    private static String route(String[] words) {
+    private static String route(String[] words) throws PictureTool.ReadTimeout {
         if (words.length < 2) return "error=empty";
         String[] arguments = java.util.Arrays.copyOfRange(words, 1, words.length);
         if ("PictureTool".equals(words[0])) return PictureTool.execute(arguments);
