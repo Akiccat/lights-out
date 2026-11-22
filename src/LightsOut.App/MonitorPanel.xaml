@@ -35,28 +35,84 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition x:Name="ComponentColumn" Width="0"/></Grid.ColumnDefinitions>
                 <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                 <Border x:Name="Network" Style="{StaticResource Card}" VerticalAlignment="Top">
-                    <StackPanel Spacing="10">
-                        <TextBlock Text="连接设置" FontSize="20"/>
-                        <TextBox x:Name="Address" Header="显示器地址" PlaceholderText="输入 IP 或 IP:端口"/>
-                        <StackPanel x:Name="Installer" Spacing="4" Visibility="Collapsed">
+                    <StackPanel Spacing="12">
+                        <TextBlock Text="连接显示器" FontSize="20"/>
+
+                        <StackPanel x:Name="Installer" Spacing="8" Visibility="Collapsed">
+                            <TextBlock Text="首次使用需要下载 Google 的 Android 连接组件，约 8 MB。" TextWrapping="Wrap"/>
                             <HyperlinkButton Content="Google Android SDK 使用条款" NavigateUri="https://developer.android.com/studio/terms"/>
-                            <Button Content="同意条款并下载 ADB（约 8 MB）" Click="Install_Click"/>
+                            <Button Content="同意条款并下载" Click="Install_Click" Style="{StaticResource AccentButtonStyle}"
+                                    HorizontalAlignment="Stretch"/>
                         </StackPanel>
-                        <Button x:Name="ConnectionAction" Style="{StaticResource AccentButtonStyle}"
-                                Content="连接" Click="ConnectionAction_Click"/>
-                        <Expander x:Name="ConnectionOptions" Header="连接选项" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                            <StackPanel Spacing="10">
-                                <CheckBox x:Name="KeepConnection" Content="保持 ADB 连接，掉线后自动重连" IsChecked="True"/>
-                                <StackPanel x:Name="WirelessSetup" Spacing="7">
-                                    <Button Content="查找局域网设备" Click="Discover_Click"/>
-                                    <ComboBox x:Name="Found" Visibility="Collapsed" HorizontalAlignment="Stretch"
-                                              PlaceholderText="选择附近的显示器" SelectionChanged="Found_Changed"/>
-                                    <TextBox x:Name="PairAddress" Header="使用配对码" PlaceholderText="配对 IP:端口" AutomationProperties.Name="配对地址"/>
-                                    <PasswordBox x:Name="PairCode" PlaceholderText="6 位配对码" MaxLength="6" AutomationProperties.Name="配对码"/>
-                                    <Button Content="配对设备" Click="Pair_Click"/>
+
+                        <StackPanel x:Name="ConnectedSummary" Spacing="10" Visibility="Collapsed">
+                            <Grid ColumnSpacing="10">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <FontIcon Glyph="&#xE73E;" FontSize="18" Foreground="#2E7D52" VerticalAlignment="Top"/>
+                                <StackPanel Grid.Column="1" Spacing="2">
+                                    <TextBlock Text="已连接" FontSize="15"/>
+                                    <TextBlock x:Name="ConnectedLine" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
                                 </StackPanel>
+                            </Grid>
+                            <Button x:Name="DisconnectAction" Content="断开连接" Click="Disconnect_Click" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="WaitingPanel" Spacing="8" Visibility="Collapsed">
+                            <TextBlock Text="无线连接已中断" FontSize="15"/>
+                            <TextBlock x:Name="WaitingText" FontSize="12" TextWrapping="Wrap"
+                                       Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <Button Content="取消自动重连" Click="Disconnect_Click" HorizontalAlignment="Stretch"/>
+                        </StackPanel>
+
+                        <StackPanel x:Name="DiscoveryPanel" Spacing="10">
+                            <TextBlock Text="查找同一网络中的电视，找到后直接连接。首次连接需要在电视上允许这台电脑调试。"
+                                       FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            <Border x:Name="RecentPanel" Visibility="Collapsed" Background="#FFFCF1"
+                                    BorderBrush="#E4DBC6" BorderThickness="1" CornerRadius="9" Padding="12,9">
+                                <Grid ColumnSpacing="10">
+                                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <StackPanel Spacing="1">
+                                        <TextBlock Text="上次连接的显示器" FontSize="11" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                        <TextBlock x:Name="RecentAddress" FontSize="14"/>
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Content="连接" Click="Recent_Click" VerticalAlignment="Center"/>
+                                </Grid>
+                            </Border>
+                            <Button x:Name="DiscoverAction" Style="{StaticResource AccentButtonStyle}"
+                                    HorizontalAlignment="Stretch" Click="Discover_Click">
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center">
+                                    <FontIcon Glyph="&#xE721;" FontSize="15"/>
+                                    <TextBlock x:Name="DiscoverLabel" Text="查找显示器"/>
+                                </StackPanel>
+                            </Button>
+                            <StackPanel x:Name="FoundPanel" Spacing="6" Visibility="Collapsed">
+                                <TextBlock x:Name="FoundCaption" FontSize="12" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <StackPanel x:Name="FoundList" Spacing="6"/>
                             </StackPanel>
-                        </Expander>
+                            <StackPanel x:Name="EmptyHint" Spacing="3" Visibility="Collapsed">
+                                <TextBlock Text="没有找到显示器" FontSize="14"/>
+                                <TextBlock Text="确认电视与电脑连在同一网络、电视已开启「无线调试」，然后重试。也可以手动输入地址。"
+                                           FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                            </StackPanel>
+                            <HyperlinkButton x:Name="ManualToggle" Content="找不到？手动输入地址" Click="ManualToggle_Click"/>
+                            <StackPanel x:Name="ManualPanel" Spacing="8" Visibility="Collapsed">
+                                <TextBox x:Name="Address" Header="显示器地址" PlaceholderText="例如 192.168.0.112 或 192.168.0.112:5555"/>
+                                <Button x:Name="ManualConnect" Content="连接" Click="ManualConnect_Click" HorizontalAlignment="Stretch"/>
+                            </StackPanel>
+                            <HyperlinkButton x:Name="PairToggle" Content="无线调试配对" Click="PairToggle_Click"/>
+                            <StackPanel x:Name="PairPanel" Spacing="8" Visibility="Collapsed">
+                                <TextBlock Text="电视打开「无线调试 → 使用配对码配对设备」后，把屏上的地址和 6 位配对码填到这里。"
+                                           FontSize="12" TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                <TextBox x:Name="PairAddress" Header="配对地址" PlaceholderText="IP:端口" AutomationProperties.Name="配对地址"/>
+                                <PasswordBox x:Name="PairCode" Header="配对码" PlaceholderText="6 位配对码" MaxLength="6" AutomationProperties.Name="配对码"/>
+                                <Button Content="配对设备" Click="Pair_Click" HorizontalAlignment="Stretch"/>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <Border x:Name="KeepConnectionRow" BorderThickness="0,1,0,0" BorderBrush="#E4DBC6" Padding="0,8,0,0">
+                            <CheckBox x:Name="KeepConnection" Content="保持 ADB 连接，掉线后自动重连" IsChecked="True"/>
+                        </Border>
                     </StackPanel>
                 </Border>
                 <Border x:Name="SectionCard" Visibility="Collapsed" Grid.Row="1" Style="{StaticResource Card}" VerticalAlignment="Top">

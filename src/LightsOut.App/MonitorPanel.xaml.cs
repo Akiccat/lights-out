@@ -15,6 +15,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private readonly MonitorAdb adb = new();
     private readonly CancellationTokenSource lifetime = new();
     private string? wirelessModel;
+    private string? recentAddress;
+    private NetworkDisplay[] foundDevices = [];
+    private bool scanning;
     private bool Connected => adb.Device != null;
     private ContentDialog? openDialog;
     private readonly Microsoft.UI.WindowId owner;
@@ -49,7 +52,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         InitializeConnectionMonitoring();
         if (File.Exists(MonitorAdb.AddressFile))
         {
-            try { Address.Text = JsonFiles.Read<string>(MonitorAdb.AddressFile); }
+            try
+            {
+                recentAddress = JsonFiles.Read<string>(MonitorAdb.AddressFile);
+                Address.Text = recentAddress;
+            }
             catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException) { }
         }
         Address.TextChanged += (_, _) => UpdateConnectionForm();
@@ -89,15 +96,159 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         bool waiting = WaitingToReconnect;
         bool idle = !Connected && !waiting;
-        bool needsAdb = idle && !MonitorAdb.Installed;
-        Address.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+        bool needsAdb = !MonitorAdb.Installed && !Connected;
+
         Installer.Visibility = needsAdb ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionOptions.Visibility = needsAdb ? Visibility.Collapsed : Visibility.Visible;
-        WirelessSetup.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
-        ConnectionAction.Visibility = needsAdb ? Visibility.Collapsed : Visibility.Visible;
-        ConnectionAction.IsEnabled = !idle || !string.IsNullOrWhiteSpace(Address.Text);
-        ConnectionAction.Content = waiting ? "取消自动重连" : Connected ? "断开连接" : "连接";
+        DiscoveryPanel.Visibility = idle && !needsAdb ? Visibility.Visible : Visibility.Collapsed;
+        ConnectedSummary.Visibility = Connected ? Visibility.Visible : Visibility.Collapsed;
+        WaitingPanel.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
+        KeepConnectionRow.Visibility = needsAdb ? Visibility.Collapsed : Visibility.Visible;
+
+        if (Connected) ConnectedLine.Text = $"{wirelessModel ?? "显示器"}\n{adb.Device}";
+        if (waiting)
+            WaitingText.Text = $"正在等待 {monitoredAddress} 恢复 ADB。保持电视供电和网络，恢复后会自动重新连接。";
+        if (!idle) return;
+
+        RecentPanel.Visibility = recentAddress is { Length: > 0 } && !scanning ? Visibility.Visible : Visibility.Collapsed;
+        RecentAddress.Text = recentAddress ?? "";
+        DiscoverAction.IsEnabled = !scanning;
+        DiscoverLabel.Text = scanning ? "正在查找…" : foundDevices.Length > 0 ? "重新查找" : "查找显示器";
+        ManualConnect.IsEnabled = !string.IsNullOrWhiteSpace(Address.Text);
     }
+
+    private async void Discover_Click(object sender, RoutedEventArgs e)
+    {
+        scanning = true;
+        UpdateConnectionForm();
+        try
+        {
+            await WorkAsync(async () =>
+            {
+                Notice.Text = "正在查找同一网络中的显示器…";
+                var found = await MonitorDiscovery.FindAsync(MonitorAdb.Installed ? adb : null, Token);
+                ShowFound(found);
+                Notice.Text = found.Length == 0
+                    ? "没有找到显示器。确认电视与电脑连在同一网络、电视已开启无线调试，然后重试。"
+                    : $"找到 {found.Length} 台显示器，选择要连接的一台。";
+            });
+        }
+        finally
+        {
+            scanning = false;
+            UpdateConnectionForm();
+        }
+    }
+
+    private void ShowFound(NetworkDisplay[] found)
+    {
+        foundDevices = found;
+        FoundList.Children.Clear();
+        FoundPanel.Visibility = found.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        EmptyHint.Visibility = found.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (found.Length == 0) return;
+        FoundCaption.Text = found.Length == 1 ? "找到 1 台设备" : $"找到 {found.Length} 台设备";
+        foreach (var device in found)
+        {
+            var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            text.Children.Add(new TextBlock { Text = device.Name, FontSize = 14,
+                TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = device.Endpoint, FontSize = 11,
+                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 89, 84, 69)) });
+            var connect = new Button { Content = "连接", MinWidth = 76, VerticalAlignment = VerticalAlignment.Center };
+            connect.Click += async (_, _) => await WorkAsync(() => ConnectAsync(device.Endpoint));
+            var grid = new Grid { ColumnSpacing = 10 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition());
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.Children.Add(text);
+            Grid.SetColumn(connect, 1);
+            grid.Children.Add(connect);
+            FoundList.Children.Add(new Border
+            {
+                Child = grid, Padding = new Thickness(12, 8, 10, 8), CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1),
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 252, 241)),
+                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 228, 219, 198))
+            });
+        }
+    }
+
+    private void ResetFound()
+    {
+        foundDevices = [];
+        FoundList.Children.Clear();
+        FoundPanel.Visibility = Visibility.Collapsed;
+        EmptyHint.Visibility = Visibility.Collapsed;
+    }
+
+    private void ManualToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = ManualPanel.Visibility != Visibility.Visible;
+        ManualPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        ManualToggle.Content = open ? "收起手动输入" : "找不到？手动输入地址";
+        if (open) Address.Focus(FocusState.Programmatic);
+    }
+
+    private void PairToggle_Click(object sender, RoutedEventArgs e)
+    {
+        bool open = PairPanel.Visibility != Visibility.Visible;
+        PairPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
+        PairToggle.Content = open ? "收起无线调试配对" : "无线调试配对";
+    }
+
+    private async void Recent_Click(object sender, RoutedEventArgs e) => await WorkAsync(() => ConnectAsync(recentAddress ?? ""));
+
+    private async void ManualConnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(() => ConnectAsync(Address.Text));
+
+    private async void Install_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    {
+        Notice.Text = "正在下载并校验 Google 连接组件…";
+        await MonitorAdb.InstallAsync(Token);
+        UpdateConnectionForm(); Notice.Text = "无线调试工具已就绪，点「查找显示器」开始。";
+    });
+
+    private async Task ConnectAsync(string endpoint)
+    {
+        if (Connected || WaitingToReconnect) return;
+        if (string.IsNullOrWhiteSpace(endpoint)) throw new IOException("请先填写显示器地址。");
+        endpoint = endpoint.Trim();
+        Notice.Text = "正在连接。首次连接请在显示器上允许这台电脑调试。";
+        try { wirelessModel = await adb.ConnectAsync(endpoint, Token); }
+        catch { adb.Dispose(); throw; }
+        Address.Text = endpoint;
+        recentAddress = endpoint;
+        StartConnectionMonitoring();
+        ResetFound();
+        ShowDevice();
+        if (adb.Device is { } address) JsonFiles.Write(MonitorAdb.AddressFile, address);
+        await RenderAsync();
+    }
+
+    private async void Disconnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    {
+        deviceKey = null;
+        selectedPreset = null;
+        StopConnectionMonitoring();
+        await DisconnectAdbAsync();
+        wirelessModel = null;
+        ResetFound();
+        ShowDevice();
+        await RenderAsync();
+        Notice.Text = "已断开连接。";
+    });
+
+    private async void Pair_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    {
+        var code = PairCode.Password;
+        PairCode.Password = "";
+        try { await adb.PairAsync(PairAddress.Text, code, Token); }
+        finally { if (!Connected) adb.Dispose(); }
+        PairPanel.Visibility = Visibility.Collapsed;
+        PairToggle.Content = "无线调试配对";
+        ManualPanel.Visibility = Visibility.Visible;
+        ManualToggle.Content = "收起手动输入";
+        Address.Focus(FocusState.Programmatic);
+        Notice.Text = "配对成功。把电视无线调试页面上显示的连接地址填到上面，然后点「连接」。";
+    });
 
     private async Task WorkAsync(Func<Task> action)
     {
@@ -140,65 +291,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             }
         }
     }
-
-    private async void Discover_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
-    {
-        Notice.Text = "正在查找同一局域网的显示器…";
-        var discovered = await MonitorDiscovery.FindAsync(Token);
-        Found.ItemsSource = discovered;
-        Found.Visibility = discovered.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (discovered.Length == 1) Found.SelectedIndex = 0;
-        Notice.Text = discovered.Length == 0 ? "没有收到设备广播，可以手动输入显示器 IP。" : "选中显示器后点「连接」。";
-    });
-
-    private void Found_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (Found.SelectedItem is NetworkDisplay device) Address.Text = device.Address.ToString();
-    }
-
-    private async void Install_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
-    {
-        Notice.Text = "正在下载并校验 Google 连接组件…";
-        await MonitorAdb.InstallAsync(Token);
-        UpdateConnectionForm(); Notice.Text = "无线调试工具已就绪。";
-    });
-
-    private async void ConnectionAction_Click(object sender, RoutedEventArgs e)
-    {
-        bool disconnect = Connected || WaitingToReconnect;
-        await WorkAsync(async () =>
-        {
-            deviceKey = null;
-            selectedPreset = null;
-            if (disconnect)
-            {
-                StopConnectionMonitoring();
-                await DisconnectAdbAsync();
-                wirelessModel = null;
-            }
-            else
-            {
-                if (Connected || WaitingToReconnect) return;
-                Notice.Text = "正在连接。首次连接请在显示器上允许这台电脑调试。";
-                try { wirelessModel = await adb.ConnectAsync(Address.Text.Trim(), Token); }
-                catch { adb.Dispose(); throw; }
-                StartConnectionMonitoring();
-            }
-            ShowDevice();
-            if (!disconnect && adb.Device is { } address) JsonFiles.Write(MonitorAdb.AddressFile, address);
-            await RenderAsync();
-            if (disconnect) Notice.Text = "已断开连接。";
-        });
-    }
-
-    private async void Pair_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
-    {
-        var code = PairCode.Password;
-        PairCode.Password = "";
-        try { await adb.PairAsync(PairAddress.Text, code, Token); }
-        finally { if (!Connected) adb.Dispose(); }
-        Notice.Text = "配对成功。请在「显示器地址」输入无线调试主页上的连接地址，再点「连接」。";
-    });
 
     internal Task ShowSectionAsync(MonitorSection section)
     {

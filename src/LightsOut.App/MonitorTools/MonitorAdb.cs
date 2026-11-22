@@ -260,6 +260,13 @@ internal sealed class MonitorAdb : IDisposable
     internal Task<string> AdbAsync(string[] arguments, CancellationToken token) =>
         RunAsync(arguments, token);
 
+    /// <summary>Lists the wireless debugging endpoints this machine's adb server has seen over mDNS.</summary>
+    internal async Task<string> MdnsServicesAsync(CancellationToken token)
+    {
+        await EnsureServerAsync(token);
+        return await RunAsync(["mdns", "services"], token, timeoutSeconds: 6);
+    }
+
     public async Task CheckConnectionAsync(bool keepAlive, CancellationToken token)
     {
         var device = Device ?? throw new IOException("无线连接已断开。");
