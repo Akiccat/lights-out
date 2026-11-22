@@ -89,8 +89,8 @@ internal static class MonitorCompanion
         return values;
     }
 
-    /// <summary>Reads or applies the ADB guardian and returns its status line.</summary>
-    internal static async Task<string> GuardianAsync(MonitorAdb adb, bool apply, CancellationToken token)
+    /// <summary>Reads or applies the ADB guardian and returns its status line plus recent passes.</summary>
+    internal static async Task<GuardianReport> GuardianAsync(MonitorAdb adb, bool apply, CancellationToken token)
     {
         if (!await InstalledAsync(adb, token)) throw new FileNotFoundException("电视端组件尚未安装。");
         string[] args = ["content", "call", "--uri", Uri, "--method", apply ? "guardianNow" : "guardian"];
@@ -105,6 +105,14 @@ internal static class MonitorCompanion
             if (pair.Length == 2) fields[pair[0]] = pair[1];
         }
         if (fields.TryGetValue("error", out var error)) throw new IOException("电视端组件版本较旧（" + error + "），请重新安装组件。");
-        return fields.GetValueOrDefault("status") ?? "unknown";
+        return new GuardianReport(fields.GetValueOrDefault("status") ?? "unknown", fields.GetValueOrDefault("history") ?? "");
+    }
+
+    /// <summary>Status line and the most recent passes, newest last.</summary>
+    internal sealed record GuardianReport(string Status, string History)
+    {
+        internal string[] Passes => History.Length == 0
+            ? []
+            : History.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 }

@@ -8,68 +8,54 @@ import android.content.ComponentName;
 import android.content.Context;
 
 /**
- * The only entry that restores wireless ADB.
+ * The only entry that keeps wireless ADB alive.
  *
  * This firmware drops boot broadcasts aimed at third-party packages, so nothing here listens for
  * one. A persisted job is re-queued by the system itself after a restart, which is the one path the
- * firmware cannot filter out. Measured on the display: the system started this service about two
- * minutes after boot without any broadcast being delivered.
+ * firmware cannot filter out.
  *
- * Two cadences ride that same entry. While the daemon is missing the job asks to run again in
- * thirty seconds; once the port answers it settles on a half-hour beat that the system keeps
- * re-queuing by itself.
+ * There is no periodic job. A periodic job stores "one interval" as its next run time, so after a
+ * restart the first pass waits a full period; measured on this display that was 28 minutes. A
+ * one-shot job instead stores "sixty seconds from now", so after a restart the first pass is about a
+ * minute out. The job therefore re-arms itself at the end of every pass: the queue always holds
+ * exactly one pending check.
  *
- * The fast chain uses two slots that take turns. Scheduling the id that is currently running makes
- * the framework cancel it, so a single id would restart itself every few milliseconds instead of
- * waiting out the delay.
+ * Two ids take turns because re-scheduling the id that is currently running makes the framework
+ * cancel it, which turns a single id into a restart loop every few milliseconds.
  */
 public final class GuardianJobService extends JobService {
     private static final String TAG = "LightsOutGuardian";
-    /** Retry gap until the port answers; the daemon needs seconds, not minutes. */
-    static final long FAST_DELAY = 30_000L;
-    /** Steady beat once it answers. */
-    static final long STEADY_PERIOD = 30 * 60 * 1000L;
-    static final int JOB_STEADY = 1;
-    static final int JOB_FAST_A = 2;
-    static final int JOB_FAST_B = 3;
-    /** Both slots can be delivered at once; the restore flips settings and must not interleave. */
-    private static final Object LOCK = new Object();
-    /** Set while a job is executing, so a status call cannot re-schedule the running id. */
+    /** One pass per minute; also the longest gap after a restart. */
+    static final long TICK = 60_000L;
+    static final int JOB_A = 1;
+    static final int JOB_B = 2;
+    /** A status call while a pass is running must not touch the queue. */
     private static volatile boolean RUNNING;
 
-    /** True while this service is executing, which means the queue must not be touched. */
     static boolean busy() {
         return RUNNING;
     }
 
     @Override public boolean onStartJob(final JobParameters parameters) {
         final int id = parameters.getJobId();
-        final boolean reachable = AdbKeepAlive.listening();
         RUNNING = true;
-        android.util.Log.i(TAG, "job " + id + " started, adbd=" + (reachable ? "up" : "down"));
         new Thread(() -> {
-            boolean ready = reachable;
+            String result;
             try {
-                synchronized (LOCK) {
-                    if (!ready) {
-                        try { AdbKeepAlive.restore(GuardianJobService.this); } catch (Throwable ignored) { }
-                        ready = AdbKeepAlive.listening();
-                    }
-                    if (ready) {
-                        cancelFast(GuardianJobService.this, id);
-                        // Only a fast run has to put the beat back; a steady run is periodic and the
-                        // system already queued its next occurrence.
-                        if (id != JOB_STEADY) armSteady(GuardianJobService.this);
-                    } else {
-                        armFast(GuardianJobService.this, FAST_DELAY, id);
-                    }
-                    android.util.Log.i(TAG, "job " + id + " done, adbd=" + (ready ? "up" : "down"));
-                }
-            } finally {
-                jobFinished(parameters, false);
-                RUNNING = false;
+                result = AdbKeepAlive.check(GuardianJobService.this);
+            } catch (Throwable failure) {
+                result = "error=" + failure.getClass().getSimpleName();
             }
-        }, "lightsout-job").start();
+            android.util.Log.i(TAG, "pass " + id + ": " + result);
+            try {
+                // Arm the next pass before finishing this one, so an interrupt cannot break the
+                // chain. The idle slot is used, so the running id is left alone.
+                armNext(GuardianJobService.this, id, TICK);
+            } finally {
+                RUNNING = false;
+                jobFinished(parameters, false);
+            }
+        }, "lightsout-guardian").start();
         return true;
     }
 
@@ -78,30 +64,12 @@ public final class GuardianJobService extends JobService {
         return false;
     }
 
-    /**
-     * Queues the half-hour beat. Re-scheduling a job that is already queued restarts its period
-     * and can run it again, so an unchanged one is left alone; only a period left behind by an
-     * older component is replaced. Never call this for the id that is running.
-     */
-    static void armSteady(Context context) {
+    /** Queues one check after the given delay on whichever slot is not running. */
+    static void armNext(Context context, int running, long delayMillis) {
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
-        JobInfo queued = jobs.getPendingJob(JOB_STEADY);
-        if (queued != null && queued.getIntervalMillis() == STEADY_PERIOD) return;
-        jobs.schedule(new JobInfo.Builder(JOB_STEADY, new ComponentName(context, GuardianJobService.class))
-                .setPersisted(true)
-                .setPeriodic(STEADY_PERIOD)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
-                .build());
-    }
-
-    /** Queues the next fast check, choosing whichever slot is not the one running. */
-    static void armFast(Context context, long delayMillis, int running) {
-        JobScheduler jobs = scheduler(context);
-        if (jobs == null) return;
-        int id = running == JOB_FAST_A ? JOB_FAST_B : JOB_FAST_A;
-        int idle = id == JOB_FAST_A ? JOB_FAST_B : JOB_FAST_A;
-        if (idle != running) jobs.cancel(idle);
+        int id = running == JOB_A ? JOB_B : JOB_A;
+        jobs.cancel(id);
         jobs.schedule(new JobInfo.Builder(id, new ComponentName(context, GuardianJobService.class))
                 .setPersisted(true)
                 .setMinimumLatency(Math.max(0L, delayMillis))
@@ -109,17 +77,20 @@ public final class GuardianJobService extends JobService {
                 .build());
     }
 
-    /** For callers outside a job, where there is no running id to protect. */
-    static void armFast(Context context, long delayMillis) {
-        armFast(context, delayMillis, 0);
-    }
-
-    /** Drops the fast chain, leaving the running slot alone so it can finish. */
-    static void cancelFast(Context context, int running) {
+    /**
+     * Makes sure a check is queued at all; used when the package is touched from outside, which is
+     * also what happens right after an install. Repeat calls are no-ops while a chain exists.
+     */
+    static void arm(Context context) {
+        if (RUNNING) return;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
-        if (running != JOB_FAST_A) jobs.cancel(JOB_FAST_A);
-        if (running != JOB_FAST_B) jobs.cancel(JOB_FAST_B);
+        if (jobs.getPendingJob(JOB_A) != null || jobs.getPendingJob(JOB_B) != null) return;
+        jobs.schedule(new JobInfo.Builder(JOB_A, new ComponentName(context, GuardianJobService.class))
+                .setPersisted(true)
+                .setMinimumLatency(0)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
+                .build());
     }
 
     private static JobScheduler scheduler(Context context) {

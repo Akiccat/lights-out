@@ -1,9 +1,11 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="13" android:versionName="1.12">
+          package="lightsout.monitor" android:versionCode="14" android:versionName="1.13">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
     <!-- Required for setPersisted(true): the system re-queues the guardian job after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Lets a pass notice that the display is offline instead of writing switches that cannot work. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Granted once over ADB; lets the guardian write the developer switches at boot. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
     <application android:label="Lights Out 显示器控制" android:allowBackup="false">

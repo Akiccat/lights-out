@@ -111,16 +111,36 @@ public sealed partial class MonitorPanel
         string running = status.Contains("adbd=up", StringComparison.Ordinal) ? "无线 ADB 正在运行"
             : status.Contains("adbd=down", StringComparison.Ordinal) ? "无线 ADB 未运行"
             : "状态未知";
+        string streak = "";
+        int failAt = status.IndexOf("fail=", StringComparison.Ordinal);
+        if (failAt >= 0)
+        {
+            int end = status.IndexOf(' ', failAt);
+            string value = end < 0 ? status[(failAt + 5)..] : status[(failAt + 5)..end];
+            if (int.TryParse(value, out int failures) && failures > 0)
+            {
+                string since = "";
+                int sinceAt = status.IndexOf("since=", StringComparison.Ordinal);
+                if (sinceAt >= 0)
+                {
+                    int sinceEnd = status.IndexOf(' ', sinceAt);
+                    since = "，已持续 " + (sinceEnd < 0 ? status[(sinceAt + 6)..] : status[(sinceAt + 6)..sinceEnd]);
+                }
+                streak = " · 连续失败 " + failures + " 次" + since;
+            }
+        }
         int at = status.IndexOf("last=", StringComparison.Ordinal);
-        if (at < 0) return running + " · 尚无记录";
+        if (at < 0) return running + streak + " · 尚无记录";
         string last = status[(at + 5)..];
         string described =
-            last == "never" ? "开机后还没执行过"
+            last == "never" ? "还没执行过"
+            : last == "adbd=up" ? "最近一次检查正常"
+            : last == "offline" ? "显示器未联网，本轮已跳过"
             : last.StartsWith("probe=", StringComparison.Ordinal) ? "最近一次自检 " + (last[6..] == "ok" ? "通过" : last[6..])
             : last.Contains("adbd=up", StringComparison.Ordinal) ? "上次恢复成功"
             : last.Contains("switches=ok", StringComparison.Ordinal) ? "开关已写入，但 ADB 仍未启动"
             : "上次恢复未生效（" + last.Replace("switches=", "开关 ").Replace("tvservice=", "电视服务 ") + "）";
-        return running + " · " + described;
+        return running + streak + " · " + described;
     }
 
     private void ConfirmButton(string label, string explanation, Func<Task> action)
@@ -214,11 +234,13 @@ public sealed partial class MonitorPanel
         try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("ADB 保活");
-        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.12。开机后先每 30 秒检查一次，恢复成功后转为每 30 分钟一次。"));
+        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.13。每 60 秒检查一次端口，发现没有监听就重新打开无线调试。"));
         try
         {
-            var status = await MonitorCompanion.GuardianAsync(adb, false, Token);
-            ControlRow("当前状态", Label(DescribeGuardian(status)));
+            var report = await MonitorCompanion.GuardianAsync(adb, false, Token);
+            ControlRow("当前状态", Label(DescribeGuardian(report.Status)));
+            if (report.Passes.Length > 0)
+                ToolsList.Children.Add(Label("最近检查\n" + string.Join("\n", report.Passes.Reverse().Take(3))));
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or FileNotFoundException)
         {
@@ -227,8 +249,8 @@ public sealed partial class MonitorPanel
         }
         ConfirmButton("立即恢复无线 ADB", "会重启显示器的 ADB 服务，连接会短暂中断，随后自动重连。只在保活没有生效时使用。", async () =>
         {
-            var status = await MonitorCompanion.GuardianAsync(adb, true, Token);
-            Notice.Text = "已请求恢复 · " + DescribeGuardian(status);
+            var report = await MonitorCompanion.GuardianAsync(adb, true, Token);
+            Notice.Text = "已请求恢复 · " + DescribeGuardian(report.Status);
             await Task.Delay(2000, Token);
         });
         Heading("维护");

@@ -3,6 +3,8 @@ package lightsout.monitor;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.net.ConnectivityManager;
+import android.net.NetworkInfo;
 import android.os.IBinder;
 import android.os.Parcel;
 import android.provider.Settings;
@@ -10,17 +12,22 @@ import android.provider.Settings;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /**
- * Keeps wireless ADB reachable after the display restarts.
+ * Keeps wireless ADB reachable.
  *
- * The developer switches are ordinary settings, so the companion can write them once it holds
- * WRITE_SECURE_SETTINGS. What matters is that adbd only reacts to a change: writing the value it
- * already holds leaves the daemon stopped. Each switch is therefore taken to zero and back, which
- * is the same transition the settings screen performs when the toggle is flipped.
+ * One pass either leaves a working daemon alone or restores it. Every pass is recorded, because the
+ * failure that matters here is silent: the switches can be written while the system still refuses to
+ * start adbd, and without a trail that looks identical to "it worked".
  *
- * The service route is kept as a last resort. It only works for callers the display trusts, so it
- * is attempted after the switches and its answer is recorded rather than relied on.
+ * The developer switches are ordinary settings, so the companion only needs WRITE_SECURE_SETTINGS.
+ * adbd reacts to the transition, not the value, so each switch is taken to zero and back. Restoring
+ * also fails while the display has no network: AdbService then answers "not connected to any
+ * wireless network" and leaves the daemon down, so a pass without a live network is skipped instead
+ * of writing settings that cannot work.
  */
 final class AdbKeepAlive {
     static final int PORT = 5555;
@@ -28,7 +35,11 @@ final class AdbKeepAlive {
     private static final String TV_INTERFACE = "mitv.internal.ITvService";
     private static final int TV_EXECUTE = 3;
     private static final String PREFERENCES = "guardian";
-    private static final String LAST_RESULT = "last";
+    private static final String LAST = "last";
+    private static final String FAILURES = "failures";
+    private static final String SINCE = "since";
+    private static final String HISTORY = "history";
+    private static final int HISTORY_LIMIT = 10;
 
     private static final String[] SWITCHES = {
         "development_settings_enabled",
@@ -64,28 +75,79 @@ final class AdbKeepAlive {
     }
 
     /**
-     * A restart always leaves adbd without its network port, so the boot path restores without
-     * asking: there is nothing listening to preserve, and a check here could only skip the work.
+     * One scheduled pass. A listening port means there is nothing to do; otherwise the daemon is
+     * restored and the outcome is recorded either way.
+     */
+    static String check(Context context) {
+        if (listening()) {
+            record(context, "adbd=up");
+            return "adbd=up";
+        }
+        String result;
+        if (!online(context)) {
+            result = "offline";
+        } else {
+            try {
+                result = restore(context);
+            } catch (Throwable failure) {
+                result = "error=" + failure.getClass().getSimpleName();
+            }
+        }
+        record(context, result);
+        return result;
+    }
+
+    /**
+     * Takes each switch to zero and back, so the system sees the same transition as a user toggle,
+     * then waits for the port. The service route is a last resort: it only works for callers the
+     * display trusts, so its answer is recorded rather than relied upon.
      */
     static String restore(Context context) {
         String switches = flip(context);
         boolean up = waitFor(4000);
-        // Only ask the service when the switches did not do the job.
         String service = up ? "skipped" : execute(join(COMMANDS));
         if (!up) up = waitFor(6000);
-        String result = "switches=" + switches + " tvservice=" + service + " adbd=" + (up ? "up" : "down");
-        remember(context, result);
-        return result;
+        return "switches=" + switches + " tvservice=" + service + " adbd=" + (up ? "up" : "down");
     }
 
-    /** Periodic path: leaves a working daemon alone and only restores when the port is free. */
-    static void ensure(Context context) {
-        if (!listening()) restore(context);
+    /** Applies the switches without the transition, to check the grant without touching adbd. */
+    static String probe(Context context) {
+        ContentResolver resolver = context.getContentResolver();
+        for (String key : SWITCHES) {
+            try {
+                Settings.Global.putInt(resolver, key, 1);
+                if (Settings.Global.getInt(resolver, key, -1) != 1) return "unconfirmed";
+            } catch (Throwable denied) {
+                return denied.getClass().getSimpleName();
+            }
+        }
+        record(context, "probe=ok");
+        return "ok";
+    }
+
+    /** Compact state for the desktop: live port, failure streak and the last attempt. */
+    static String status(Context context) {
+        SharedPreferences preferences = preferences(context);
+        int failures = preferences.getInt(FAILURES, 0);
+        StringBuilder text = new StringBuilder();
+        text.append("adbd=").append(listening() ? "up" : "down");
+        text.append(" fail=").append(failures);
+        if (failures > 0) {
+            long since = preferences.getLong(SINCE, 0);
+            if (since > 0) text.append(" since=").append(age(since));
+        }
+        text.append(" last=").append(preferences.getString(LAST, "never"));
+        return text.toString();
+    }
+
+    /** The most recent passes, oldest first, separated by a pipe. */
+    static String history(Context context) {
+        return preferences(context).getString(HISTORY, "");
     }
 
     /**
-     * Takes each switch to zero and back, so the system sees the same transition as a user toggle.
-     * The stored value ends where it started.
+     * The transition the system watches for. Each switch is written to zero and back, which is what
+     * the settings screen does when someone flips the toggle.
      */
     private static String flip(Context context) {
         ContentResolver resolver = context.getContentResolver();
@@ -103,25 +165,61 @@ final class AdbKeepAlive {
         return "ok";
     }
 
-    /** Applies the switches without the transition, to check the grant without touching adbd. */
-    static String probe(Context context) {
-        ContentResolver resolver = context.getContentResolver();
-        for (String key : SWITCHES) {
-            try {
-                Settings.Global.putInt(resolver, key, 1);
-                if (Settings.Global.getInt(resolver, key, -1) != 1) return "unconfirmed";
-            } catch (Throwable denied) {
-                return denied.getClass().getSimpleName();
-            }
+    /** AdbService refuses to start adbd when no network is up, so the switches would be wasted. */
+    private static boolean online(Context context) {
+        try {
+            ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (manager == null) return true;
+            NetworkInfo network = manager.getActiveNetworkInfo();
+            return network != null && network.isConnected();
+        } catch (Throwable unknown) {
+            // Cannot tell, so try rather than skip: a failed pass is recorded and retried anyway.
+            return true;
         }
-        remember(context, "probe=ok");
-        return "ok";
     }
 
-    static String status(Context context) {
-        SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
-        String last = preferences.getString(LAST_RESULT, "never");
-        return "adbd=" + (listening() ? "up" : "down") + " last=" + last;
+    private static void record(Context context, String result) {
+        Context app = context.getApplicationContext();
+        SharedPreferences preferences = preferences(app);
+        boolean working = result.contains("adbd=up");
+        String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " " + result;
+        synchronized (AdbKeepAlive.class) {
+            SharedPreferences.Editor editor = preferences.edit();
+            editor.putString(LAST, result);
+            editor.putString(HISTORY, push(preferences.getString(HISTORY, ""), line));
+            if (working) {
+                editor.putInt(FAILURES, 0);
+                editor.remove(SINCE);
+            } else {
+                int failures = preferences.getInt(FAILURES, 0) + 1;
+                editor.putInt(FAILURES, failures);
+                if (failures == 1) editor.putLong(SINCE, System.currentTimeMillis());
+            }
+            editor.apply();
+        }
+    }
+
+    private static String push(String history, String line) {
+        String[] lines = history.isEmpty() ? new String[0] : history.split("\\|");
+        StringBuilder text = new StringBuilder();
+        for (int i = Math.max(0, lines.length - (HISTORY_LIMIT - 1)); i < lines.length; i++) {
+            if (text.length() > 0) text.append('|');
+            text.append(lines[i]);
+        }
+        if (text.length() > 0) text.append('|');
+        text.append(line);
+        return text.toString();
+    }
+
+    private static String age(long since) {
+        long seconds = Math.max(0, (System.currentTimeMillis() - since) / 1000);
+        if (seconds < 60) return seconds + "s";
+        if (seconds < 3600) return (seconds / 60) + "m";
+        return (seconds / 3600) + "h";
+    }
+
+    private static SharedPreferences preferences(Context context) {
+        return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
     }
 
     private static boolean waitFor(long millis) {
@@ -173,10 +271,5 @@ final class AdbKeepAlive {
             reply.recycle();
             data.recycle();
         }
-    }
-
-    private static void remember(Context context, String result) {
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-                .edit().putString(LAST_RESULT, result).apply();
     }
 }
