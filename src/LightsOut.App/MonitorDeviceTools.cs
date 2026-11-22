@@ -277,6 +277,11 @@ public sealed partial class MonitorPanel
         ConfirmButton("立即恢复无线 ADB", "会重启显示器的 ADB 服务，连接会短暂中断，随后自动重连。只在保活没有生效时使用。", async () =>
         {
             var report = await MonitorCompanion.GuardianAsync(adb, true, Token);
+            if (report.Status == "busy")
+            {
+                Notice.Text = "显示器已有检查正在进行。";
+                return;
+            }
             Notice.Text = "已请求恢复 · " + DescribeGuardian(report.Status);
             await Task.Delay(2000, Token);
         });

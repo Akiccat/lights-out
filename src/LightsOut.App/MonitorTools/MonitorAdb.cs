@@ -18,6 +18,15 @@ internal sealed class MonitorAdb : IDisposable
     private Process? server;
     private ChildProcessJob? job;
     private int port;
+    internal bool PanelToolDeployed { get; set; }
+    internal bool PanelForwarded { get; set; }
+    private long? lastPanelReply;
+    internal bool PanelResident
+    {
+        // The television releases its listener after five idle minutes.
+        get => lastPanelReply is long time && Environment.TickCount64 - time < 4 * 60_000;
+        set => lastPanelReply = value ? Environment.TickCount64 : null;
+    }
     private HashSet<string>? observed;
     public void InvalidateCapabilities() => observed = null;
 
@@ -84,6 +93,7 @@ internal sealed class MonitorAdb : IDisposable
 
     private async Task EnsureServerAsync(CancellationToken token)
     {
+        token.ThrowIfCancellationRequested();
         if (server is { HasExited: false }) return;
         Dispose();
         if (!Installed) throw new InvalidOperationException("请先获取 Android 连接组件。");
@@ -102,8 +112,10 @@ internal sealed class MonitorAdb : IDisposable
             job.Add(server);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(6));
-            while (!server.HasExited)
+            while (true)
             {
+                deadline.Token.ThrowIfCancellationRequested();
+                if (server == null || server.HasExited) break;
                 using var probe = new TcpClient();
                 try { await probe.ConnectAsync(IPAddress.Loopback, port, deadline.Token); return; }
                 catch (SocketException) { await Task.Delay(100, deadline.Token); }
@@ -117,6 +129,7 @@ internal sealed class MonitorAdb : IDisposable
 
     private async Task<string> RunAsync(string[] arguments, CancellationToken token, string? input = null, int timeoutSeconds = 18)
     {
+        token.ThrowIfCancellationRequested();
         if (server is not { HasExited: false } || job == null) throw new IOException("连接已关闭，请重新连接。");
         // -H selects an existing server. Never allow a command to start a replacement daemon.
         var start = StartInfo(["-H", "127.0.0.1", "-P", port.ToString(), .. arguments]);
@@ -129,21 +142,54 @@ internal sealed class MonitorAdb : IDisposable
             job.Add(process);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
-            var stdout = process.StandardOutput.ReadToEndAsync(deadline.Token);
-            var stderr = process.StandardError.ReadToEndAsync(deadline.Token);
-            if (input != null)
-            {
-                await process.StandardInput.WriteLineAsync(input.AsMemory(), deadline.Token);
-                process.StandardInput.Close();
-            }
-            await Task.WhenAll(stdout, stderr, process.WaitForExitAsync(deadline.Token));
+            // Closing the child also releases a pipe read blocked in Windows.
+            using var cancellation = deadline.Token.Register(() => StopProcess(process));
+            var stdout = ReadOutputAsync(process.StandardOutput, process, 2_100_000, deadline.Token);
+            var stderr = ReadOutputAsync(process.StandardError, process, 64 * 1024, deadline.Token);
+            await Task.WhenAll(stdout, stderr, WriteInputAsync(), process.WaitForExitAsync(deadline.Token));
+            deadline.Token.ThrowIfCancellationRequested();
             var message = (await stdout + "\n" + await stderr).Trim();
-            if (process.ExitCode != 0) throw new IOException(message.Length == 0 ? "设备没有响应。" : message);
+            if (process.ExitCode != 0)
+            {
+                if (message.Length > 2048) message = message[..2048] + "…";
+                throw new IOException(message.Length == 0 ? "设备没有响应。" : message);
+            }
             return message;
+
+            async Task WriteInputAsync()
+            {
+                if (input == null) return;
+                try { await process.StandardInput.WriteLineAsync(input.AsMemory(), deadline.Token); }
+                finally { process.StandardInput.Close(); }
+            }
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         { throw new TimeoutException("显示器响应超时，请检查网络或屏上的授权提示。"); }
-        finally { if (!process.HasExited) process.Kill(); }
+        finally { StopProcess(process); }
+    }
+
+    private static async Task<string> ReadOutputAsync(StreamReader reader, Process child, int limit, CancellationToken token)
+    {
+        var result = new System.Text.StringBuilder();
+        var buffer = new char[4096];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false)) != 0)
+        {
+            if (count > limit - result.Length)
+            {
+                StopProcess(child);
+                throw new IOException("ADB 返回的数据过大，已结束本次命令。");
+            }
+            result.Append(buffer, 0, count);
+        }
+        return result.ToString();
+    }
+
+    private static void StopProcess(Process child)
+    {
+        try { if (!child.HasExited) child.Kill(); }
+        catch (InvalidOperationException) { /* Already exited. */ }
+        catch (System.ComponentModel.Win32Exception) { /* The job also owns assigned children. */ }
     }
 
     public async Task<string> ConnectAsync(string address, CancellationToken token, bool waitForAuthorization = true)
@@ -218,10 +264,10 @@ internal sealed class MonitorAdb : IDisposable
     public void Dispose()
     {
         InvalidateCapabilities();
+        PanelToolDeployed = PanelForwarded = PanelResident = false;
         Device = null;
         // Also clean up if assignment to the job failed.
-        try { if (server is { HasExited: false }) server.Kill(); }
-        catch (InvalidOperationException) { /* Already exited. */ }
+        try { if (server != null) StopProcess(server); }
         finally { job?.Dispose(); job = null; server?.Dispose(); server = null; }
     }
 }

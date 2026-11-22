@@ -6,7 +6,8 @@ namespace LightsOut.App;
 
 public sealed partial class MonitorPanel
 {
-    private readonly DispatcherTimer connectionTimer = new() { Interval = TimeSpan.FromSeconds(30) };
+    private static readonly TimeSpan HeartbeatInterval = TimeSpan.FromSeconds(30);
+    private readonly DispatcherTimer connectionTimer = new() { Interval = HeartbeatInterval };
     private static readonly string KeepAliveFile = Path.Combine(ProductPaths.Root, "local", "monitor", "keep-alive.json");
     private string? monitoredAddress;
     private Task? connectionCheck;
@@ -36,6 +37,7 @@ public sealed partial class MonitorPanel
 
     private void StartConnectionMonitoring()
     {
+        connectionTimer.Interval = HeartbeatInterval;
         monitoredAddress = KeepConnection.IsChecked == true ? adb.Device : null;
         if (Connected) connectionTimer.Start();
     }
@@ -77,14 +79,27 @@ public sealed partial class MonitorPanel
                 return;
             }
             else if (monitoredAddress is { } address)
+            {
                 wirelessModel = await adb.ConnectAsync(address, token, waitForAuthorization: false);
+                connectionTimer.Interval = HeartbeatInterval;
+            }
             else return;
         }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (!hadWireless) adb.Dispose();
+            return;
+        }
         catch (Exception ex) when (ex is IOException or TimeoutException or System.ComponentModel.Win32Exception or InvalidOperationException or System.Net.Sockets.SocketException or UnauthorizedAccessException)
         {
-            if (token.IsCancellationRequested || !hadWireless) return;
+            if (hadWireless && token.IsCancellationRequested) return;
             adb.Dispose();
+            if (token.IsCancellationRequested) return;
+            if (!hadWireless)
+            {
+                connectionTimer.Interval = TimeSpan.FromSeconds(Math.Min(300, connectionTimer.Interval.TotalSeconds * 2));
+                return;
+            }
             if (monitoredAddress == null) connectionTimer.Stop();
         }
         deviceKey = null;

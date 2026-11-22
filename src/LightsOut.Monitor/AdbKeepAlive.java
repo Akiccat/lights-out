@@ -15,6 +15,8 @@ import java.net.ServerSocket;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /**
  * Keeps wireless ADB reachable.
@@ -84,7 +86,20 @@ final class AdbKeepAlive {
      * One scheduled pass. A listening port means there is nothing to do; otherwise the daemon is
      * restored and the outcome is recorded either way.
      */
+    private static final AtomicBoolean checking = new AtomicBoolean();
+
     static String check(Context context) {
+        return check(context, () -> false);
+    }
+
+    static String check(Context context, BooleanSupplier cancelled) {
+        if (!checking.compareAndSet(false, true)) return "busy";
+        try { return checkOnce(context, cancelled); }
+        finally { checking.set(false); }
+    }
+
+    private static String checkOnce(Context context, BooleanSupplier cancelled) {
+        if (cancelled.getAsBoolean()) return "stopped";
         if (listening()) {
             record(context, "adbd=up");
             return "adbd=up";
@@ -94,11 +109,12 @@ final class AdbKeepAlive {
             result = "offline";
         } else {
             try {
-                result = restore(context);
+                result = restore(context, cancelled);
             } catch (Throwable failure) {
                 result = "error=" + failure.getClass().getSimpleName();
             }
         }
+        if (cancelled.getAsBoolean()) return "stopped";
         record(context, result);
         return result;
     }
@@ -108,11 +124,12 @@ final class AdbKeepAlive {
      * then waits for the port. The service route is a last resort: it only works for callers the
      * display trusts, so its answer is recorded rather than relied upon.
      */
-    static String restore(Context context) {
-        String switches = flip(context);
-        boolean up = waitFor(4000);
+    private static String restore(Context context, BooleanSupplier cancelled) {
+        String switches = flip(context, cancelled);
+        boolean up = waitFor(4000, cancelled);
+        if (cancelled.getAsBoolean()) return "stopped";
         String service = up ? "skipped" : execute(join(COMMANDS));
-        if (!up) up = waitFor(6000);
+        if (!up) up = waitFor(6000, cancelled);
         return "switches=" + switches + " tvservice=" + service + " adbd=" + (up ? "up" : "down");
     }
 
@@ -162,6 +179,15 @@ final class AdbKeepAlive {
         return Math.max(MIN_INTERVAL, Math.min(MAX_INTERVAL, seconds)) * 1000L;
     }
 
+    static long nextDelay(Context context, String result) {
+        long configured = interval(context);
+        if (result.contains("adbd=up") || "busy".equals(result)) return configured;
+        if ("offline".equals(result)) return Math.max(configured, 60_000L);
+        int failures = preferences(context).getInt(FAILURES, 0);
+        int exponent = Math.max(0, Math.min(5, failures - 1));
+        return Math.min(GuardianJobService.RETRY << exponent, Math.max(300_000L, configured));
+    }
+
     /** Applies one setting, "enabled=0" or "interval=120", then reports the whole configuration. */
     static String configure(Context context, String key) {
         String text = key == null ? "" : key.trim();
@@ -193,9 +219,11 @@ final class AdbKeepAlive {
      * The transition the system watches for. Each switch is written to zero and back, which is what
      * the settings screen does when someone flips the toggle.
      */
-    private static String flip(Context context) {
+    private static String flip(Context context, BooleanSupplier cancelled) {
         ContentResolver resolver = context.getContentResolver();
         for (String key : SWITCHES) {
+            // Complete an in-progress setting transition before respecting cancellation.
+            if (cancelled.getAsBoolean()) return "stopped";
             try {
                 Settings.Global.putInt(resolver, key, 0);
                 pause(350);
@@ -266,9 +294,10 @@ final class AdbKeepAlive {
         return context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
     }
 
-    private static boolean waitFor(long millis) {
-        long deadline = System.currentTimeMillis() + millis;
-        while (System.currentTimeMillis() < deadline) {
+    private static boolean waitFor(long millis, BooleanSupplier cancelled) {
+        long deadline = android.os.SystemClock.elapsedRealtime() + millis;
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
+            if (cancelled.getAsBoolean() || Thread.currentThread().isInterrupted()) return false;
             if (listening()) return true;
             pause(500);
         }

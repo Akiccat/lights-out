@@ -85,34 +85,56 @@ internal static class SessionCoordinator
             using var game = Process.GetProcessById(original.Identity.ProcessId);
             if (game.StartTime.ToUniversalTime().Ticks == original.Identity.ProcessStartUtcTicks)
             {
-                var gameExit = game.WaitForExitAsync();
-                var guardExit = guardian.WaitForExitAsync();
+                using var exitWaits = new CancellationTokenSource();
+                var gameExit = game.WaitForExitAsync(exitWaits.Token);
+                var guardExit = guardian.WaitForExitAsync(exitWaits.Token);
                 var finished = await Task.WhenAny(stop.Task, gameExit, guardExit);
+                exitWaits.Cancel();
                 ending ??= finished == gameExit ? "游戏已退出" : finished == guardExit ? "恢复组件已退出" : "已停止关灯";
             }
         }
         finally
         {
-            overlay?.Dispose();
+            try { overlay?.Dispose(); }
+            catch (TimeoutException ex)
+            {
+                ending = ex.Message;
+                if (!guardian.HasExited)
+                {
+                    // End this Host instead of restoring alongside a stuck window thread. The
+                    // independent guardian already acknowledged the journal and watches the pipe.
+                    lifetime.Cancel();
+                    if (notify is null) Console.CancelKeyPress -= cancel;
+                    guardianPipe.Dispose();
+                    throw new IOException(ending + " 已交由独立恢复组件处理。", ex);
+                }
+                // Without a guardian, retain the independent recovery-worker fallback below.
+            }
             if (ending is not null) Console.WriteLine(ending);
             try
             {
                 if (guardianWriter is not null && !guardian.HasExited)
                 {
                     await guardianWriter.WriteLineAsync("RESTORE");
-                    var response = await guardianReader!.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(20));
-                    if (response is not null) recovery = JsonSerializer.Deserialize<OperationResult>(response);
+                    using var replyDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    try
+                    {
+                        var response = await guardianReader!.ReadLineAsync(replyDeadline.Token);
+                        if (response is not null) recovery = JsonSerializer.Deserialize<OperationResult>(response);
+                    }
+                    catch (OperationCanceledException) when (replyDeadline.IsCancellationRequested) { }
                 }
                 if (recovery is null)
                 {
                     // Closing the connection makes a still-running guardian recover independently.
                     guardianPipe.Dispose();
-                    await guardian.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(20));
+                    using var exitDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+                    await guardian.WaitForExitAsync(exitDeadline.Token);
                     if (File.Exists(SessionStore.ResultPath(session.Id, "recovery")))
                         recovery = JsonFiles.Read<OperationResult>(SessionStore.ResultPath(session.Id, "recovery"));
                 }
             }
-            catch (Exception ex) when (ex is IOException or TimeoutException or InvalidOperationException)
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or InvalidOperationException)
             {
                 Console.Error.WriteLine("等待恢复组件：" + ex.Message);
             }

@@ -72,6 +72,7 @@ internal static class HostClient
             if (!process.HasExited) process.Kill(); // Its independent guardian owns rollback.
             throw new TimeoutException("等待窗口管理程序超时，已中止会话并交由恢复组件处理。");
         }
+        finally { timeout.Cancel(); } // Release the losing process/pipe wait even when the Host stays running.
     }
 
     public static Guid? PendingRecovery()

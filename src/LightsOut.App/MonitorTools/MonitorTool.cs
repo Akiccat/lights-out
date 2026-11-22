@@ -19,8 +19,6 @@ internal static class MonitorTool
     private const string CacheJar = CacheDirectory + "/" + LocalName;
     private const string DaemonReady = RemoteDirectory + "/daemon.txt";
     private const int DaemonPort = 39321;
-    private static readonly HashSet<string> Deployed = [];
-    private static readonly HashSet<string> Residents = [];
     private static readonly HashSet<string> ResidentEntries =
         new(StringComparer.Ordinal) { "PictureTool", "HdrToneTool", "LightTool", "SoundTool" };
 
@@ -43,41 +41,46 @@ internal static class MonitorTool
     {
         var device = adb.Device;
         if (device is null) return null;
-        for (int attempt = 0; attempt < 2; attempt++)
+        try
         {
-            try
-            {
-                if (!await EnsureResidentAsync(adb, device, token)) return null;
-                return await SendAsync([entry, .. arguments], token);
-            }
-            catch (Exception ex) when (Transient(ex, token))
-            {
-                Residents.Remove(device);
-            }
+            if (!await EnsureResidentAsync(adb, device, token)) return null;
         }
-        return null;
+        catch (Exception ex) when (Transient(ex, token)) { return null; }
+        try
+        {
+            var result = await SendAsync([entry, .. arguments], token);
+            adb.PanelResident = true;
+            return result;
+        }
+        catch (Exception ex) when (Transient(ex, token))
+        {
+            // A lost reply does not tell us whether a write has already taken effect.
+            adb.PanelResident = false;
+            throw new IOException("电视没有确认本次操作，请刷新并核对当前值。", ex);
+        }
     }
 
     private static async Task<bool> EnsureResidentAsync(MonitorAdb adb, string device, CancellationToken token)
     {
-        if (Residents.Contains(device)) return true;
+        if (adb.PanelResident) return true;
         string forward = "tcp:" + DaemonPort.ToString(CultureInfo.InvariantCulture);
         try { await adb.AdbAsync(["-s", device, "forward", forward, forward], token); }
         catch (IOException) { return false; }
-        if (await PingAsync(token)) { Residents.Add(device); return true; }
+        adb.PanelForwarded = true;
+        if (await PingAsync(token)) { adb.PanelResident = true; return true; }
 
         await adb.ShellAsync(["rm", "-f", DaemonReady], token);
         List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory,
             "PictureTool", "daemon", DaemonPort.ToString(CultureInfo.InvariantCulture), DaemonReady];
         await adb.ShellAsync([TvService([.. parts])], token);
-        for (int attempt = 0; attempt < 60; attempt++)
+        for (int attempt = 0; attempt < 16; attempt++)
         {
-            await Task.Delay(250, token);
+            await Task.Delay(attempt < 2 ? 250 : 1000, token);
             string text;
             try { text = (await adb.ShellAsync(["cat", DaemonReady], token)).Trim(); }
             catch (IOException) { text = ""; }
             if (!text.StartsWith("ready", StringComparison.Ordinal)) continue;
-            if (await PingAsync(token)) { Residents.Add(device); return true; }
+            if (await PingAsync(token)) { adb.PanelResident = true; return true; }
             break;
         }
         return false;
@@ -105,19 +108,30 @@ internal static class MonitorTool
         await using var stream = client.GetStream();
         await stream.WriteAsync(Encoding.UTF8.GetBytes(string.Join(' ', words) + "\n"), limit.Token);
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        var line = await reader.ReadLineAsync(limit.Token) ?? throw new IOException("电视没有返回结果。");
-        if (!line.Contains('=')) throw new IOException(line);
-        return Parse(line);
+        var reply = new StringBuilder();
+        var buffer = new char[512];
+        int count;
+        while ((count = await reader.ReadAsync(buffer.AsMemory(), limit.Token)) > 0)
+        {
+            var end = Array.IndexOf(buffer, '\n', 0, count);
+            reply.Append(buffer, 0, end < 0 ? count : end);
+            if (reply.Length > 16 * 1024) throw new IOException("电视返回的结果过长。");
+            if (end < 0) continue;
+            var line = reply.ToString().TrimEnd('\r');
+            if (!line.Contains('=')) throw new IOException(line);
+            return Parse(line);
+        }
+        throw new IOException("电视没有返回完整结果。");
     }
 
     /// <summary>Stops the resident tool, so nothing keeps running on the television after a session.</summary>
     internal static async Task StopResidentAsync(MonitorAdb adb, CancellationToken token)
     {
         var device = adb.Device;
-        if (device is null) return;
+        if (device is null || !adb.PanelForwarded) return;
         try { await SendAsync(["stop"], token); }
         catch (Exception ex) when (Transient(ex, token)) { }
-        Residents.Remove(device);
+        adb.PanelResident = false;
         try { await adb.AdbAsync(["-s", device, "forward", "--remove", "tcp:" + DaemonPort.ToString(CultureInfo.InvariantCulture)], token); }
         catch (IOException) { }
     }
@@ -128,39 +142,31 @@ internal static class MonitorTool
     private static async Task<Dictionary<string, string>> SpawnAsync(MonitorAdb adb, string entry, string[] arguments, CancellationToken token)
     {
         var result = RemoteDirectory + "/" + entry + ".txt";
-        // A call that lands while the previous process is still being reaped returns nothing,
-        // so an unanswered call is worth repeating before it is reported as a failure.
-        for (int round = 0; round < 3; round++)
+        await adb.ShellAsync(["rm", "-f", result], token);
+        List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory, entry];
+        parts.AddRange(arguments);
+        parts.Add(result);
+        await adb.ShellAsync([TvService([.. parts])], token);
+        for (int attempt = 0; attempt < 10; attempt++)
         {
-            if (round > 0) await Task.Delay(TimeSpan.FromSeconds(6), token);
-            await adb.ShellAsync(["rm", "-f", result], token);
-            List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory, entry];
-            parts.AddRange(arguments);
-            parts.Add(result);
-            await adb.ShellAsync([TvService([.. parts])], token);
-            for (int attempt = 0; attempt < 24; attempt++)
-            {
-                string text;
-                try { text = (await adb.ShellAsync(["cat", result], token)).Trim(); }
-                catch (IOException) { text = ""; }
-                if (text.Length > 0) return Parse(text);
-                await Task.Delay(250, token);
-            }
+            string text;
+            try { text = (await adb.ShellAsync(["cat", result], token)).Trim(); }
+            catch (IOException) { text = ""; }
+            if (text.Length > 0) return Parse(text);
+            if (attempt < 9) await Task.Delay(attempt < 2 ? 250 : 1000, token);
         }
-        throw new IOException("电视的画质接口暂时没有响应，请重启电视后再试。");
+        throw new IOException("电视没有返回本次操作的结果，请刷新并核对当前值。");
     }
 
     private static async Task EnsureAsync(MonitorAdb adb, CancellationToken token)
     {
-        var device = adb.Device ?? throw new IOException("请先连接显示器。");
-        if (Deployed.Contains(device)) return;
-        Deployed.Remove(device);
-        Residents.Remove(device);
+        if (adb.Device == null) throw new IOException("请先连接显示器。");
+        if (adb.PanelToolDeployed) return;
         if (!File.Exists(Package)) throw new IOException("缺少显示器控制组件，请重新安装这个版本。");
         await adb.ShellAsync(["mkdir", "-p", RemoteDirectory], token);
         await adb.PushAsync(Package, RemoteJar, token);
         await adb.ShellAsync([TvService(["cp", RemoteJar, CacheJar])], token);
-        Deployed.Add(device);
+        adb.PanelToolDeployed = true;
     }
 
     private static bool Transient(Exception ex, CancellationToken token) =>

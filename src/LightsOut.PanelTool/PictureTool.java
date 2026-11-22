@@ -138,15 +138,21 @@ public final class PictureTool {
     /// daemon thread and the main path gives up after a moment. A blocked read must not take the
     /// whole command down with it.
     /// </summary>
-    private static String readBack(String key) {
+    private static Thread pendingRead;
+
+    private static synchronized String readBack(String key) {
+        if (pendingRead != null && pendingRead.isAlive()) return "?";
         final String[] holder = new String[1];
         Thread reader = new Thread(() -> {
             try { holder[0] = String.valueOf(configGet.invoke(null, -1, key)); }
             catch (Throwable unreadable) { holder[0] = "?"; }
         });
         reader.setDaemon(true);
+        pendingRead = reader;
         reader.start();
         try { reader.join(2500); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+        if (reader.isAlive()) return "?";
+        pendingRead = null;
         return holder[0] == null ? "?" : holder[0];
     }
 

@@ -131,7 +131,7 @@ public sealed partial class BlackoutSession : IDisposable
 
     private void HandleEvent(nint hook, uint evt, nint window, int obj, int child, uint tid, uint time)
     {
-        if (stopping || !activated) return;
+        if (stopping || disposeRequested || !activated) return;
         if (hook == taskbarShowHook)
         {
             if (evt != 0x8002 || obj != 0 || child != 0 || !TaskbarVisibility.IsTaskbar(window)) return;
@@ -166,7 +166,7 @@ public sealed partial class BlackoutSession : IDisposable
                 try { Hide(); } finally { OverlayNative.PostQuitMessage(0); }
                 return 0;
             }
-            if (stopping) return OverlayNative.DefWindowProc(w, msg, wp, lp);
+            if (stopping || disposeRequested) return OverlayNative.DefWindowProc(w, msg, wp, lp);
             bool handled = false;
             ProcessTrayMessage(msg, wp, lp, ref handled);
             if (handled) return 0;
@@ -274,6 +274,7 @@ public sealed partial class BlackoutSession : IDisposable
             OverlayNative.PostMessageW(window, 0x001f, 0, 0); // WM_CANCELMODE closes a tracking tray menu.
             OverlayNative.PostMessageW(window, Shutdown, 0, 0);
         }
-        thread.Join();
+        if (!thread.Join(TimeSpan.FromSeconds(5)))
+            throw new TimeoutException("关灯消息线程未能及时退出。");
     }
 }

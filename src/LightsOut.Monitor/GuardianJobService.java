@@ -19,8 +19,8 @@ import android.content.Context;
  * one-shot job stores the configured gap instead. The job re-arms itself at the end of every pass,
  * so the queue always holds exactly one pending check and a restart waits that gap, not a period.
  *
- * The gap comes from the user's setting once the daemon answers, and drops to {@link #RETRY} while
- * it is missing, so a dropout is chased every few seconds until it comes back.
+ * Healthy checks follow the user's interval. Repeated failures back off and offline checks
+ * wait at least a minute.
  *
  * Two ids take turns because re-scheduling the id that is currently running makes the framework
  * cancel it, which turns a single id into a restart loop every few milliseconds.
@@ -35,49 +35,61 @@ public final class GuardianJobService extends JobService {
     static final int JOB_A = 1;
     static final int JOB_B = 2;
     /** A status call while a pass is running must not touch the queue. */
-    private static volatile boolean RUNNING;
-
-    static boolean busy() {
-        return RUNNING;
-    }
+    private static JobParameters active;
+    private static boolean stopped;
 
     @Override public boolean onStartJob(final JobParameters parameters) {
         final int id = parameters.getJobId();
-        if (!AdbKeepAlive.enabled(this)) {
-            android.util.Log.i(TAG, "pass " + id + ": disabled, chain stops");
-            cancelOther(this, id);
-            jobFinished(parameters, false);
-            return false;
+        synchronized (GuardianJobService.class) {
+            if (!AdbKeepAlive.enabled(this)) {
+                cancelOther(this, id);
+                return false;
+            }
+            if (active != null) {
+                // A cancelled worker may still be inside a firmware call. Never overlap passes.
+                if (stopped) armNext(this, id, AdbKeepAlive.interval(this));
+                return false;
+            }
+            active = parameters;
+            stopped = false;
         }
-        RUNNING = true;
         new Thread(() -> {
             String result;
             try {
-                result = AdbKeepAlive.check(GuardianJobService.this);
+                result = AdbKeepAlive.check(this, () -> isStopped(parameters));
             } catch (Throwable failure) {
                 result = "error=" + failure.getClass().getSimpleName();
             }
             android.util.Log.i(TAG, "pass " + id + ": " + result);
-            try {
-                // Arm the next pass before finishing this one, so an interrupt cannot break the
-                // chain. The idle slot is used, so the running id is left alone.
-                long next = result.contains("adbd=up") ? AdbKeepAlive.interval(GuardianJobService.this) : RETRY;
-                armNext(GuardianJobService.this, id, next);
-            } finally {
-                RUNNING = false;
-                jobFinished(parameters, false);
+            synchronized (GuardianJobService.class) {
+                try {
+                    if (!stopped && AdbKeepAlive.enabled(this))
+                        armNext(this, id, AdbKeepAlive.nextDelay(this, result));
+                } finally {
+                    active = null;
+                    if (!stopped) jobFinished(parameters, false);
+                }
             }
         }, "lightsout-guardian").start();
         return true;
     }
 
     @Override public boolean onStopJob(JobParameters parameters) {
-        RUNNING = false;
-        return false;
+        synchronized (GuardianJobService.class) {
+            if (active == null || active.getJobId() != parameters.getJobId()) return false;
+            boolean systemInterrupted = !stopped && AdbKeepAlive.enabled(this);
+            stopped = true;
+            return systemInterrupted;
+        }
+    }
+
+    private static synchronized boolean isStopped(JobParameters parameters) {
+        return stopped || active != parameters;
     }
 
     /** Queues one check after the given delay on whichever slot is not running. */
-    static void armNext(Context context, int running, long delayMillis) {
+    static synchronized void armNext(Context context, int running, long delayMillis) {
+        if (!AdbKeepAlive.enabled(context) || (running == 0 && active != null)) return;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
         int id = running == JOB_A ? JOB_B : JOB_A;
@@ -93,10 +105,15 @@ public final class GuardianJobService extends JobService {
      * Makes sure a check is queued at all; used when the package is touched from outside, which is
      * also what happens right after an install. Repeat calls are no-ops while a chain exists.
      */
-    static void arm(Context context) {
-        if (RUNNING || !AdbKeepAlive.enabled(context)) return;
+    static synchronized void arm(Context context) {
+        if ((active != null && !stopped) || !AdbKeepAlive.enabled(context)) return;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
+        if (active != null) {
+            int other = active.getJobId() == JOB_A ? JOB_B : JOB_A;
+            if (jobs.getPendingJob(other) == null) armNext(context, active.getJobId(), AdbKeepAlive.interval(context));
+            return;
+        }
         if (jobs.getPendingJob(JOB_A) != null || jobs.getPendingJob(JOB_B) != null) return;
         jobs.schedule(new JobInfo.Builder(JOB_A, new ComponentName(context, GuardianJobService.class))
                 .setPersisted(true)
@@ -106,7 +123,8 @@ public final class GuardianJobService extends JobService {
     }
 
     /** Drops both slots, which is how a disabled guardian stops waking the display. */
-    static void stop(Context context) {
+    static synchronized void stop(Context context) {
+        stopped = true;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
         jobs.cancel(JOB_A);

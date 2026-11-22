@@ -27,7 +27,10 @@ public sealed partial class MainWindow : Window
     private string? inputError;
     private MonitorPanel? monitorPage;
     private bool monitorConnected;
+    private bool closing, cleanupFinished, checkingOnActivation;
+    private readonly CancellationTokenSource windowLifetime = new();
     private readonly Border sidebarMarker = new();
+    private readonly long markerCallback;
     private readonly Dictionary<NavigationViewItem, Border> markerSlots = [];
     private Border? activeMarkerSlot;
     private readonly Dictionary<MonitorSection, NavigationViewItem> monitorItems = [];
@@ -46,10 +49,26 @@ public sealed partial class MainWindow : Window
         var height = Math.Min(work.Height, (int)Math.Round(794 * dpi / 96d));
         AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
             work.Y + (work.Height - height) / 2, width, height));
-        AppWindow.Closing += (_, e) => { if (busy) e.Cancel = true; };
-        Closed += (_, _) => { closed = true; monitorPage?.Dispose(); };
+        AppWindow.Closing += async (_, e) =>
+        {
+            if (cleanupFinished) return;
+            if (busy) { e.Cancel = true; return; }
+            if (monitorPage == null) return;
+            e.Cancel = true;
+            await CloseAfterCleanupAsync();
+        };
+        Closed += (_, _) =>
+        {
+            closed = true;
+            windowLifetime.Cancel();
+            windowLifetime.Dispose();
+            MonitorNav.UnregisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, markerCallback);
+            monitorPage?.Dispose();
+            monitorPage = null;
+            MonitorHost.Content = null;
+        };
         sidebarMarker.Style = (Style)ConsoleRoot.Resources["SidebarMarker"];
-        MonitorNav.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => UpdateSidebarMarker());
+        markerCallback = MonitorNav.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => UpdateSidebarMarker());
         SetNavigationLabel(ScaleNav, (string)ScaleNav.Content);
         SetNavigationLabel(MonitorNav, (string)MonitorNav.Content);
         ConsoleRoot.SizeChanged += (_, e) => WorkspaceNav.OpenPaneLength = e.NewSize.Width < 900 ? 152 : 176;
@@ -72,12 +91,25 @@ public sealed partial class MainWindow : Window
         if (loadIssue != null) Status.Text = loadIssue;
         Activated += async (_, e) =>
         {
-            if (!closed && !busy && e.WindowActivationState != WindowActivationState.Deactivated)
+            if (!closed && !closing && !busy && !checkingOnActivation && e.WindowActivationState != WindowActivationState.Deactivated)
             {
-                await ReadSessionAsync(loadIssue);
-                loadIssue = null;
+                checkingOnActivation = true;
+                try { await ReadSessionAsync(loadIssue); loadIssue = null; }
+                finally { checkingOnActivation = false; }
             }
         };
+    }
+
+    private async Task CloseAfterCleanupAsync()
+    {
+        if (closing || closed) return;
+        closing = true;
+        busy = true;
+        ConsoleRoot.IsHitTestVisible = false;
+        // Leave the native Closing notification before requesting the final close.
+        await Task.Yield();
+        try { if (monitorPage != null) await monitorPage.ShutdownAsync(); }
+        finally { cleanupFinished = true; if (!closed) Close(); }
     }
 
     private string? LoadSettings()
@@ -207,7 +239,7 @@ public sealed partial class MainWindow : Window
             pending = active == null ? HostClient.PendingRecovery() : null;
             if (active is { } session)
             {
-                if (session.Shrink && !busy) { Close(); return; }
+                if (session.Shrink && !busy) { await CloseAfterCleanupAsync(); return; }
                 var reply = await SessionConnection.SendAsync(session, "GetStatus");
                 if (closed || active?.Id != session.Id) return;
                 view = reply.View;
@@ -227,8 +259,9 @@ public sealed partial class MainWindow : Window
         try
         {
             using var host = Process.GetProcessById(session.HostProcessId);
-            if (host.StartTime.ToUniversalTime().Ticks == session.HostStartUtcTicks) await host.WaitForExitAsync();
+            if (host.StartTime.ToUniversalTime().Ticks == session.HostStartUtcTicks) await host.WaitForExitAsync(windowLifetime.Token);
         }
+        catch (OperationCanceledException) when (closed) { return; }
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         if (closed || busy || watched != session.Id) return;
         watched = null;
@@ -253,7 +286,7 @@ public sealed partial class MainWindow : Window
             PersistProfile(profile, game.Identity.ProcessName);
             var result = await HostClient.ApplyAsync(game, monitor, layout, shrink, profile.Clip);
             busy = false;
-            if (result.Success && shrink) { Close(); return; }
+            if (result.Success && shrink) { await CloseAfterCleanupAsync(); return; }
             await ReadSessionAsync(result.Success ? null : result.Message);
         }
         catch (Exception ex) { busy = false; await ReadSessionAsync(ex.Message); }
@@ -340,7 +373,7 @@ public sealed partial class MainWindow : Window
 
     private async void WorkspaceChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
     {
-        if (ScaleWorkspace == null) return;
+        if (closing || closed || ScaleWorkspace == null) return;
         UpdateSidebarMarker();
         if (args.SelectedItem is not NavigationViewItem item) return;
         bool child = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);

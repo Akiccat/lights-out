@@ -5,6 +5,7 @@ import java.io.OutputStreamWriter;
 import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
 
 /**
@@ -21,30 +22,45 @@ final class PanelDaemon {
     private PanelDaemon() { }
 
     static void serve(int port, String output) throws Exception {
-        ServerSocket server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"));
-        PanelIo.write(output, "ready=1");
-        while (true) {
-            Socket socket = server.accept();
-            try (Socket client = socket) {
-                client.setSoTimeout(30000);
-                BufferedReader reader = new BufferedReader(
-                        new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
-                BufferedWriter writer = new BufferedWriter(
-                        new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8));
-                String line = reader.readLine();
-                if (line == null) continue;
-                line = line.trim();
-                if ("stop".equals(line)) {
-                    writer.write("stopped=1\n");
+        try (ServerSocket server = new ServerSocket(port, 4, InetAddress.getByName("127.0.0.1"))) {
+            server.setSoTimeout(5 * 60 * 1000);
+            PanelIo.write(output, "ready=1");
+            while (true) {
+                Socket socket;
+                try { socket = server.accept(); }
+                catch (SocketTimeoutException idle) { break; }
+                try (Socket client = socket) {
+                    client.setSoTimeout(30000);
+                    BufferedReader reader = new BufferedReader(
+                            new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+                    BufferedWriter writer = new BufferedWriter(
+                            new OutputStreamWriter(client.getOutputStream(), StandardCharsets.UTF_8));
+                    String line = readCommand(reader);
+                    if (line == null) continue;
+                    line = line.trim();
+                    if ("stop".equals(line)) {
+                        writer.write("stopped=1\n");
+                        writer.flush();
+                        break;
+                    }
+                    String reply = line.isEmpty() ? "error=empty" : route(line.split(" "));
+                    writer.write(reply + "\n");
                     writer.flush();
-                    PanelIo.finish(output, "stopped=1");
-                    return;
                 }
-                String reply = line.isEmpty() ? "error=empty" : route(line.split(" "));
-                writer.write(reply + "\n");
-                writer.flush();
             }
         }
+        PanelIo.finish(output, "stopped=1");
+    }
+
+    private static String readCommand(BufferedReader reader) throws java.io.IOException {
+        StringBuilder command = new StringBuilder();
+        while (command.length() <= 1024) {
+            int character = reader.read();
+            if (character == '\n') return command.toString();
+            if (character < 0) break;
+            command.append((char)character);
+        }
+        return null;
     }
 
     /** The first word names the entry class, the rest is that class's command. */

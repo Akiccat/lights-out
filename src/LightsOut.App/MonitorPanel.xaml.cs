@@ -20,7 +20,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private readonly Microsoft.UI.WindowId owner;
     private readonly Queue<string> history = new();
     private bool working;
-    private CancellationToken Token => lifetime.Token;
+    private CancellationToken Token { get; }
+    private bool disposed;
+    private Task? disconnecting;
 
     internal static readonly (MonitorSection Section, string Title)[] Sections =
     [
@@ -37,6 +39,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation, Action<bool> updateMenus)
     {
+        Token = lifetime.Token;
         this.owner = owner;
         this.selectSection = selectSection;
         this.enableNavigation = enableNavigation;
@@ -115,6 +118,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 connectionChanged = false;
                 await RenderAsync();
             }
+            Token.ThrowIfCancellationRequested();
             await action();
         }
         catch (Exception ex) when (!lifetime.IsCancellationRequested)
@@ -166,7 +170,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             if (disconnect)
             {
                 StopConnectionMonitoring();
-                adb.Dispose();
+                await DisconnectAdbAsync();
                 wirelessModel = null;
             }
             else
@@ -188,7 +192,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         var code = PairCode.Password;
         PairCode.Password = "";
-        await adb.PairAsync(PairAddress.Text, code, Token);
+        try { await adb.PairAsync(PairAddress.Text, code, Token); }
+        finally { if (!Connected) adb.Dispose(); }
         Notice.Text = "配对成功。请在「显示器地址」输入无线调试主页上的连接地址，再点「连接」。";
     });
 
@@ -270,6 +275,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private void Record(string operation)
     {
         if (history.Count == 150) history.Dequeue();
+        if (operation.Length > 1024) operation = operation[..1024] + "…";
         history.Enqueue($"{DateTime.Now:HH:mm:ss}  {operation}");
     }
 
@@ -327,6 +333,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async Task RenderAsync()
     {
+        if (Token.IsCancellationRequested) return;
         ToolsList.Children.Clear();
         var page = CurrentSection;
         bool connection = page == MonitorSection.Connection;
@@ -551,13 +558,45 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Buttons([("读取屏上选项", ShowMenuAsync), ("返回工具分类", RenderAsync)], 2);
     }
 
-    public void Dispose()
+    private async Task DisconnectAdbAsync()
     {
+        if (disconnecting != null) { await disconnecting; return; }
+        try
+        {
+            disconnecting = StopAndReleaseAdbAsync();
+            await disconnecting;
+        }
+        finally { disconnecting = null; }
+    }
+
+    private async Task StopAndReleaseAdbAsync()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try { await MonitorTool.StopResidentAsync(adb, timeout.Token); }
+        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException
+            or System.Net.Sockets.SocketException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+        finally { adb.Dispose(); }
+    }
+
+    internal async Task ShutdownAsync()
+    {
+        if (disposed) return;
         StopConnectionMonitoring();
         lifetime.Cancel();
-        openDialog?.Hide();
-        try { MonitorTool.StopResidentAsync(adb, new CancellationTokenSource(2000).Token).Wait(2500); }
-        catch (Exception) { /* The session is ending either way. */ }
+        try { openDialog?.Hide(); }
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
+        try { await DisconnectAdbAsync(); }
+        finally { Dispose(); }
+    }
+
+    public void Dispose()
+    {
+        if (disposed) return;
+        disposed = true;
+        StopConnectionMonitoring();
+        connectionTimer.Tick -= ConnectionTimer_Tick;
+        lifetime.Cancel();
         adb.Dispose();
+        lifetime.Dispose();
     }
 }

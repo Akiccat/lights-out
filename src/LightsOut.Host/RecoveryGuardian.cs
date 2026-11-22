@@ -29,8 +29,15 @@ internal static class RecoveryGuardian
             using var reader = new StreamReader(pipe, leaveOpen: true);
             await writer.WriteLineAsync("READY " + id.ToString("N"));
             // No polling. A pipe disconnect is also a reason to restore.
-            var command = reader.ReadLineAsync();
-            await Task.WhenAny(parent.WaitForExitAsync(), command);
+            using var watches = new CancellationTokenSource();
+            var command = reader.ReadLineAsync(watches.Token).AsTask();
+            var exit = parent.WaitForExitAsync(watches.Token);
+            try
+            {
+                var finished = await Task.WhenAny(exit, command);
+                await finished;
+            }
+            finally { watches.Cancel(); }
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or ArgumentException or InvalidOperationException)
         {
