@@ -18,10 +18,15 @@ import java.nio.charset.StandardCharsets;
  */
 public final class SoundTool {
     private static final int SPEAKER = 0, ARC = 3, HEADPHONE = 5, HDMI = 8;
+    private static final int STREAM_MUSIC = 3;
+    // Output device bits from the native audio device mask (not AudioDeviceInfo types).
+    private static final int OUT_SPEAKER = 0x2, OUT_WIRED = 0x4 | 0x8;
+    private static final int OUT_HDMI = 0x400 | 0x4000000 | 0x8000000;
 
     private static Method audioGetParameters;
     private static Method audioSetParameters;
     private static Method audioOutputName;
+    private static Method audioDevicesForStream;
     private static Class<?> audioServiceType;
     private static Object audioService;
 
@@ -58,7 +63,13 @@ public final class SoundTool {
             apply(device);
             String state = summary();
             int reported = field(state, "device");
-            boolean confirmed = reported == device || (device == ARC && reported == HDMI) || (device == HDMI && reported == ARC);
+            // The route moves asynchronously, so give AudioFlinger a moment before reverting.
+            for (int attempt = 0; attempt < 6 && !matches(device, reported); attempt++) {
+                pause(200);
+                state = summary();
+                reported = field(state, "device");
+            }
+            boolean confirmed = matches(device, reported);
             if (!confirmed && before >= 0 && before != device) {
                 // The route was already moved, so put it back: leaving it pointed at an output
                 // with nothing plugged in silences the television.
@@ -126,12 +137,44 @@ public final class SoundTool {
         }
     }
 
+    private static boolean matches(int requested, int reported) {
+        return reported == requested || (requested == ARC && reported == HDMI) || (requested == HDMI && reported == ARC);
+    }
+
+    /**
+     * What the music stream is actually connected to. The stored value in TvService only follows
+     * changes made through the television menu, so a jack plugged in by hand never reaches it and
+     * reading that value alone reports the speakers while the sound is already on headphones.
+     */
+    private static int routedDevice() {
+        if (audioDevicesForStream == null) return -1;
+        try {
+            int mask = (Integer) audioDevicesForStream.invoke(null, STREAM_MUSIC);
+            if ((mask & OUT_WIRED) != 0) return HEADPHONE;
+            if ((mask & OUT_HDMI) != 0) return HDMI;
+            if ((mask & OUT_SPEAKER) != 0) return SPEAKER;
+        } catch (Throwable unsupported) {
+            // Firmware without the hidden accessor falls back to the forced route.
+        }
+        return -1;
+    }
+
+    private static void pause(long millis) {
+        try { Thread.sleep(millis); }
+        catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+    }
+
     private static String summary() throws Exception {
         int forceUse = (Integer) audioServiceType.getMethod("xmGetForceUse", int.class).invoke(audioService, 1);
         boolean hdmiAudio = (Boolean) audioServiceType.getMethod("isHdmiSystemAudioSupported").invoke(audioService);
-        int device = TvService.invoke(34, null, true);
-        if (device != SPEAKER && device != ARC && device != HEADPHONE && device != HDMI)
-            device = forceUse == 16 ? HDMI : forceUse == 2 ? HEADPHONE : SPEAKER;
+        int routed = routedDevice();
+        int stored = TvService.invoke(34, null, true);
+        int device;
+        if (routed >= 0) device = routed;
+        else if (forceUse == 16) device = HDMI;
+        else if (forceUse == 2) device = HEADPHONE;
+        else if (stored == SPEAKER || stored == ARC || stored == HEADPHONE || stored == HDMI) device = stored;
+        else device = SPEAKER;
         String spdif = (String) audioGetParameters.invoke(null, "xmfeaspdifdet");
         return "device=" + device + " forceUse=" + forceUse + " hdmi=" + (hdmiAudio ? 1 : 0)
                 + " spdif=" + ("xmfeaspdifdet=support".equals(spdif) ? 1 : 0);
@@ -142,6 +185,8 @@ public final class SoundTool {
         audioGetParameters = audioSystem.getMethod("getParameters", String.class);
         audioSetParameters = audioSystem.getMethod("setParameters", String.class);
         audioOutputName = audioSystem.getMethod("getOutputDeviceName", int.class);
+        try { audioDevicesForStream = audioSystem.getMethod("getDevicesForStream", int.class); }
+        catch (NoSuchMethodException older) { audioDevicesForStream = null; }
         audioServiceType = Class.forName("android.media.IAudioService");
         loadAudioService(false);
         TvService.load();
