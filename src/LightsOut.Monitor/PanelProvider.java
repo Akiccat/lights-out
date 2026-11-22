@@ -27,6 +27,13 @@ public final class PanelProvider extends ContentProvider {
         if ("guardian".equals(method) && context != null) {
             result.putString("status", AdbKeepAlive.status(context));
             result.putString("history", AdbKeepAlive.history(context));
+            result.putString("config", AdbKeepAlive.configuration(context));
+            return result;
+        }
+        if ("guardianSet".equals(method) && context != null) {
+            result.putString("status", AdbKeepAlive.configure(context, key));
+            if (AdbKeepAlive.enabled(context)) GuardianJobService.arm(context);
+            else GuardianJobService.stop(context);
             return result;
         }
         if ("guardianNow".equals(method) && context != null) {

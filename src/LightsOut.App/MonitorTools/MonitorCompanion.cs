@@ -93,7 +93,27 @@ internal static class MonitorCompanion
     internal static async Task<GuardianReport> GuardianAsync(MonitorAdb adb, bool apply, CancellationToken token)
     {
         if (!await InstalledAsync(adb, token)) throw new FileNotFoundException("电视端组件尚未安装。");
-        string[] args = ["content", "call", "--uri", Uri, "--method", apply ? "guardianNow" : "guardian"];
+        var fields = await CallGuardianAsync(adb, apply ? "guardianNow" : "guardian", null, token);
+        if (fields.TryGetValue("error", out var error)) throw new IOException("电视端组件版本较旧（" + error + "），请重新安装组件。");
+        return new GuardianReport(
+            fields.GetValueOrDefault("status") ?? "unknown",
+            fields.GetValueOrDefault("history") ?? "",
+            GuardianConfig.Parse(fields.GetValueOrDefault("config") ?? ""));
+    }
+
+    /// <summary>Changes one guardian setting and returns the configuration the display accepted.</summary>
+    internal static async Task<GuardianConfig> SetGuardianAsync(MonitorAdb adb, string setting, CancellationToken token)
+    {
+        if (!await InstalledAsync(adb, token)) throw new FileNotFoundException("电视端组件尚未安装。");
+        var fields = await CallGuardianAsync(adb, "guardianSet", setting, token);
+        if (fields.TryGetValue("error", out var error)) throw new IOException("电视端组件版本较旧（" + error + "），请重新安装组件。");
+        return GuardianConfig.Parse(fields.GetValueOrDefault("status") ?? "");
+    }
+
+    private static async Task<Dictionary<string, string>> CallGuardianAsync(MonitorAdb adb, string method, string? setting, CancellationToken token)
+    {
+        string[] args = ["content", "call", "--uri", Uri, "--method", method];
+        if (setting != null) args = [.. args, "--arg", setting];
         var raw = await adb.ShellAsync(args, token);
         const string prefix = "Result: Bundle[{";
         if (!raw.StartsWith(prefix, StringComparison.Ordinal) || !raw.EndsWith("}]", StringComparison.Ordinal))
@@ -104,15 +124,32 @@ internal static class MonitorCompanion
             var pair = entry.Split('=', 2);
             if (pair.Length == 2) fields[pair[0]] = pair[1];
         }
-        if (fields.TryGetValue("error", out var error)) throw new IOException("电视端组件版本较旧（" + error + "），请重新安装组件。");
-        return new GuardianReport(fields.GetValueOrDefault("status") ?? "unknown", fields.GetValueOrDefault("history") ?? "");
+        return fields;
     }
 
     /// <summary>Status line and the most recent passes, newest last.</summary>
-    internal sealed record GuardianReport(string Status, string History)
+    internal sealed record GuardianReport(string Status, string History, GuardianConfig Config)
     {
         internal string[] Passes => History.Length == 0
             ? []
             : History.Split('|', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    }
+
+    /// <summary>The display's guardian settings, as it reports them back.</summary>
+    internal sealed record GuardianConfig(bool Enabled, int Interval)
+    {
+        internal static GuardianConfig Parse(string text)
+        {
+            bool enabled = true;
+            int interval = 120;
+            foreach (var part in text.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                var pair = part.Split('=', 2);
+                if (pair.Length != 2) continue;
+                if (pair[0] == "enabled") enabled = pair[1] != "0";
+                else if (pair[0] == "interval" && int.TryParse(pair[1], out var seconds)) interval = seconds;
+            }
+            return new GuardianConfig(enabled, interval);
+        }
     }
 }

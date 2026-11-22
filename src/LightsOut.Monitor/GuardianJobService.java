@@ -16,9 +16,11 @@ import android.content.Context;
  *
  * There is no periodic job. A periodic job stores "one interval" as its next run time, so after a
  * restart the first pass waits a full period; measured on this display that was 28 minutes. A
- * one-shot job instead stores "sixty seconds from now", so after a restart the first pass is about a
- * minute out. The job therefore re-arms itself at the end of every pass: the queue always holds
- * exactly one pending check.
+ * one-shot job stores the configured gap instead. The job re-arms itself at the end of every pass,
+ * so the queue always holds exactly one pending check and a restart waits that gap, not a period.
+ *
+ * The gap comes from the user's setting once the daemon answers, and drops to {@link #RETRY} while
+ * it is missing, so a dropout is chased every few seconds until it comes back.
  *
  * Two ids take turns because re-scheduling the id that is currently running makes the framework
  * cancel it, which turns a single id into a restart loop every few milliseconds.
@@ -26,11 +28,10 @@ import android.content.Context;
 public final class GuardianJobService extends JobService {
     private static final String TAG = "LightsOutGuardian";
     /**
-     * Requested gap between passes. The system adds its own scheduling slack on top: measured on
-     * this display, fifteen seconds lands at thirty to fifty seconds and a minute lands at two
-     * minutes, so the short value is used and the extra time is not multiplied.
+     * Gap used while the port is missing. The system adds its own scheduling slack on top: measured
+     * on this display, fifteen seconds lands at twenty to fifty-five.
      */
-    static final long TICK = 15_000L;
+    static final long RETRY = 15_000L;
     static final int JOB_A = 1;
     static final int JOB_B = 2;
     /** A status call while a pass is running must not touch the queue. */
@@ -42,6 +43,12 @@ public final class GuardianJobService extends JobService {
 
     @Override public boolean onStartJob(final JobParameters parameters) {
         final int id = parameters.getJobId();
+        if (!AdbKeepAlive.enabled(this)) {
+            android.util.Log.i(TAG, "pass " + id + ": disabled, chain stops");
+            cancelOther(this, id);
+            jobFinished(parameters, false);
+            return false;
+        }
         RUNNING = true;
         new Thread(() -> {
             String result;
@@ -54,7 +61,8 @@ public final class GuardianJobService extends JobService {
             try {
                 // Arm the next pass before finishing this one, so an interrupt cannot break the
                 // chain. The idle slot is used, so the running id is left alone.
-                armNext(GuardianJobService.this, id, TICK);
+                long next = result.contains("adbd=up") ? AdbKeepAlive.interval(GuardianJobService.this) : RETRY;
+                armNext(GuardianJobService.this, id, next);
             } finally {
                 RUNNING = false;
                 jobFinished(parameters, false);
@@ -86,7 +94,7 @@ public final class GuardianJobService extends JobService {
      * also what happens right after an install. Repeat calls are no-ops while a chain exists.
      */
     static void arm(Context context) {
-        if (RUNNING) return;
+        if (RUNNING || !AdbKeepAlive.enabled(context)) return;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
         if (jobs.getPendingJob(JOB_A) != null || jobs.getPendingJob(JOB_B) != null) return;
@@ -95,6 +103,21 @@ public final class GuardianJobService extends JobService {
                 .setMinimumLatency(0)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
                 .build());
+    }
+
+    /** Drops both slots, which is how a disabled guardian stops waking the display. */
+    static void stop(Context context) {
+        JobScheduler jobs = scheduler(context);
+        if (jobs == null) return;
+        jobs.cancel(JOB_A);
+        jobs.cancel(JOB_B);
+    }
+
+    private static void cancelOther(Context context, int running) {
+        JobScheduler jobs = scheduler(context);
+        if (jobs == null) return;
+        if (running != JOB_A) jobs.cancel(JOB_A);
+        if (running != JOB_B) jobs.cancel(JOB_B);
     }
 
     private static JobScheduler scheduler(Context context) {

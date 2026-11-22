@@ -39,7 +39,13 @@ final class AdbKeepAlive {
     private static final String FAILURES = "failures";
     private static final String SINCE = "since";
     private static final String HISTORY = "history";
+    private static final String ENABLED = "enabled";
+    private static final String INTERVAL = "interval";
     private static final int HISTORY_LIMIT = 10;
+    /** Default gap between passes once the daemon is up; also what a restart waits for. */
+    static final int DEFAULT_INTERVAL = 120;
+    static final int MIN_INTERVAL = 30;
+    static final int MAX_INTERVAL = 3600;
 
     private static final String[] SWITCHES = {
         "development_settings_enabled",
@@ -143,6 +149,44 @@ final class AdbKeepAlive {
     /** The most recent passes, oldest first, separated by a pipe. */
     static String history(Context context) {
         return preferences(context).getString(HISTORY, "");
+    }
+
+    /** True unless the desktop turned the guardian off. */
+    static boolean enabled(Context context) {
+        return preferences(context).getBoolean(ENABLED, true);
+    }
+
+    /** Gap between passes once the daemon is up, clamped so a typo cannot spin the chain. */
+    static long interval(Context context) {
+        int seconds = preferences(context).getInt(INTERVAL, DEFAULT_INTERVAL);
+        return Math.max(MIN_INTERVAL, Math.min(MAX_INTERVAL, seconds)) * 1000L;
+    }
+
+    /** Applies one setting, "enabled=0" or "interval=120", then reports the whole configuration. */
+    static String configure(Context context, String key) {
+        String text = key == null ? "" : key.trim();
+        int split = text.indexOf('=');
+        if (split > 0) {
+            String name = text.substring(0, split).trim();
+            String value = text.substring(split + 1).trim();
+            SharedPreferences.Editor editor = preferences(context).edit();
+            if (ENABLED.equals(name)) {
+                editor.putBoolean(ENABLED, !"0".equals(value) && !"false".equalsIgnoreCase(value));
+                editor.apply();
+            } else if (INTERVAL.equals(name)) {
+                try {
+                    editor.putInt(INTERVAL, Integer.parseInt(value));
+                    editor.apply();
+                } catch (NumberFormatException ignored) {
+                    // Keep the previous value rather than guessing.
+                }
+            }
+        }
+        return configuration(context);
+    }
+
+    static String configuration(Context context) {
+        return "enabled=" + (enabled(context) ? "1" : "0") + " interval=" + (interval(context) / 1000);
     }
 
     /**

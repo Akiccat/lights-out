@@ -234,10 +234,37 @@ public sealed partial class MonitorPanel
         try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("ADB 保活");
-        ToolsList.Children.Add(Label("显示器重启、待机唤醒后自动恢复无线 ADB，需要电视端组件 1.13。每 30 秒左右检查一次端口，发现没有监听就重新打开无线调试；重启后通常一分钟内恢复。"));
+        ToolsList.Children.Add(Label("开启后，显示器重启或停电恢复时会自己把无线 ADB 打开，不需要手动操作。关闭后不会主动恢复，需要手动打开。"));
         try
         {
             var report = await MonitorCompanion.GuardianAsync(adb, false, Token);
+            var toggle = new ToggleSwitch
+            {
+                IsOn = report.Config.Enabled, OnContent = "已开启", OffContent = "已关闭",
+                VerticalAlignment = VerticalAlignment.Center, MinWidth = 0
+            };
+            toggle.Toggled += async (_, _) => await WorkAsync(async () =>
+            {
+                var updated = await MonitorCompanion.SetGuardianAsync(adb, toggle.IsOn ? "enabled=1" : "enabled=0", Token);
+                Notice.Text = updated.Enabled ? "已开启，检测链路恢复。" : "已关闭，显示器不会再被自动唤醒。";
+            });
+            ControlRow("保活", toggle);
+
+            var interval = new NumberBox
+            {
+                Value = report.Config.Interval, Minimum = 30, Maximum = 3600, SmallChange = 30,
+                SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            ControlRow("检测间隔（秒）", interval);
+            ToolsList.Children.Add(ActionButton("保存间隔", async () =>
+            {
+                double value = interval.Value;
+                if (double.IsNaN(value) || value < 30 || value > 3600) throw new IOException("检测间隔需要在 30 到 3600 秒之间。");
+                var updated = await MonitorCompanion.SetGuardianAsync(adb, "interval=" + (int)Math.Round(value), Token);
+                Notice.Text = $"检测间隔已设为 {updated.Interval} 秒，显示器已确认。";
+            }));
+            ToolsList.Children.Add(Label("间隔越短，重启或停电后恢复得越快，唤醒也越频繁；系统调度会让实际间隔比设定值长一些。"));
             ControlRow("当前状态", Label(DescribeGuardian(report.Status)));
             if (report.Passes.Length > 0)
                 ToolsList.Children.Add(Label("最近检查\n" + string.Join("\n", report.Passes.Reverse().Take(3))));

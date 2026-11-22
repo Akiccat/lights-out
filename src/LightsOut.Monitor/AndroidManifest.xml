@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="14" android:versionName="1.13">
+          package="lightsout.monitor" android:versionCode="15" android:versionName="1.14">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
     <!-- Required for setPersisted(true): the system re-queues the guardian job after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
