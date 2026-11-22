@@ -25,8 +25,12 @@ import android.content.Context;
  */
 public final class GuardianJobService extends JobService {
     private static final String TAG = "LightsOutGuardian";
-    /** One pass per minute; also the longest gap after a restart. */
-    static final long TICK = 60_000L;
+    /**
+     * Requested gap between passes. The system adds its own scheduling slack on top: measured on
+     * this display, fifteen seconds lands at thirty to fifty seconds and a minute lands at two
+     * minutes, so the short value is used and the extra time is not multiplied.
+     */
+    static final long TICK = 15_000L;
     static final int JOB_A = 1;
     static final int JOB_B = 2;
     /** A status call while a pass is running must not touch the queue. */
