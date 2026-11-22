@@ -14,7 +14,7 @@ internal sealed class BlackoutSurface : IPeripheralSurface
     private (PixelRect, PixelRect)? shown;
     private readonly OverlayNative.WindowProc paint = OverlayNative.DefWindowProc;
     private const string ClassName = "LightsOut.PureBlack";
-    private bool registered;
+    private bool registered, needsHide;
 
     public void Show(PixelRect monitor, PixelRect client)
     {
@@ -33,6 +33,7 @@ internal sealed class BlackoutSurface : IPeripheralSurface
             new(monitor.X, client.Y, client.X - monitor.X, client.Height),
             new(client.Right, client.Y, monitor.Right - client.Right, client.Height)
         ];
+        needsHide = true; // Also hide windows if a later band fails to show.
         for (var i = 0; i < bands.Length; i++)
         {
             var band = bands[i];
@@ -54,6 +55,8 @@ internal sealed class BlackoutSurface : IPeripheralSurface
 
     public void Hide()
     {
+        if (!needsHide) return;
+        needsHide = false;
         foreach (var w in windows)
             if (w != 0) OverlayNative.ShowWindow(w, 0);
         shown = null;

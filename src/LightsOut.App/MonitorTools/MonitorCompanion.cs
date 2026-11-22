@@ -82,6 +82,7 @@ internal static class MonitorCompanion
             var pair = entry.Split('=', 2);
             if (pair.Length == 2 && int.TryParse(pair[1], CultureInfo.InvariantCulture, out var value))
                 values[pair[0]] = value;
+            else if (entry == "error=busy") throw new IOException("电视端正在处理其他操作，请稍后再试。");
             else if (method == "setHdr" && pair[0] == "error")
                 throw new IOException("电视未确认 HDR 硬件档位已切换。");
             else throw new IOException("电视端组件未能读取画质设置，请刷新后重试。");

@@ -7,17 +7,18 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
+import lightsout.runtime.ProcessDeadline;
 
 public final class PanelProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
 
-    @Override public synchronized Bundle call(String method, String key, Bundle extras) {
+    @Override public Bundle call(String method, String key, Bundle extras) {
         if (Binder.getCallingUid() != 2000) throw new SecurityException("ADB shell only");
         Bundle result = new Bundle();
         // First contact with the package is also what puts the guardian into the system queue.
         // A pass that is already running must not re-schedule itself, so it is left alone.
         Context context = getContext();
-        if (context != null) GuardianJobService.arm(context);
+        if (context != null && !"guardianSet".equals(method) && !"guardianIn".equals(method)) GuardianJobService.arm(context);
         if ("version".equals(method)) {
             result.putInt("protocol", 1);
             result.putInt("picture", 1);
@@ -31,9 +32,11 @@ public final class PanelProvider extends ContentProvider {
             return result;
         }
         if ("guardianSet".equals(method) && context != null) {
-            result.putString("status", AdbKeepAlive.configure(context, key));
-            if (AdbKeepAlive.enabled(context)) GuardianJobService.arm(context);
-            else GuardianJobService.stop(context);
+            synchronized (GuardianJobService.class) {
+                result.putString("status", AdbKeepAlive.configure(context, key));
+                if (AdbKeepAlive.enabled(context)) GuardianJobService.arm(context);
+                else GuardianJobService.stop(context);
+            }
             return result;
         }
         if ("guardianNow".equals(method) && context != null) {
@@ -47,14 +50,19 @@ public final class PanelProvider extends ContentProvider {
         if ("guardianIn".equals(method) && context != null) {
             int seconds = 60;
             try { seconds = Integer.parseInt(key == null ? "" : key.trim()); } catch (NumberFormatException ignored) { }
-            GuardianJobService.armNext(context, 0, seconds * 1000L);
-            result.putString("status", "scheduled=" + seconds);
+            seconds = Math.max(AdbKeepAlive.MIN_INTERVAL, Math.min(AdbKeepAlive.MAX_INTERVAL, seconds));
+            boolean scheduled = GuardianJobService.armNext(context, 0, seconds * 1000L);
+            result.putString("status", scheduled ? "scheduled=" + seconds : "skipped");
             return result;
         }
         // Run SDK calls under the ordinary companion application's identity.
         long caller = Binder.clearCallingIdentity();
-        try { return PanelControl.call(getContext(), method, key); }
-        catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
+        try (ProcessDeadline deadline = ProcessDeadline.start(12)) {
+            return PanelControl.call(context, method, key);
+        } catch (ProcessDeadline.Busy busy) {
+            result.putString("error", "busy");
+            return result;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
             Throwable cause = ex.getCause() == null ? ex : ex.getCause();
             result.putString("error", cause.getClass().getSimpleName());
             return result;

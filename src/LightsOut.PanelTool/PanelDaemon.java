@@ -1,3 +1,4 @@
+import lightsout.runtime.ProcessDeadline;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.InputStreamReader;
@@ -29,8 +30,8 @@ final class PanelDaemon {
                 Socket socket;
                 try { socket = server.accept(); }
                 catch (SocketTimeoutException idle) { break; }
-                try (Socket client = socket) {
-                    client.setSoTimeout(30000);
+                try (Socket client = socket; ProcessDeadline deadline = ProcessDeadline.start(10)) {
+                    client.setSoTimeout(5000);
                     BufferedReader reader = new BufferedReader(
                             new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
                     BufferedWriter writer = new BufferedWriter(
@@ -52,7 +53,7 @@ final class PanelDaemon {
                             writer.write(timeout.reply + " resident=stopped\n");
                             writer.flush();
                         } finally {
-                            PanelIo.killStalledProcess();
+                            ProcessDeadline.killOwnProcess();
                         }
                         return;
                     }

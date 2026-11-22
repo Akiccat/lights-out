@@ -1,3 +1,4 @@
+import lightsout.runtime.ProcessDeadline;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -36,7 +37,7 @@ public final class HdrToneTool {
 
     public static void main(String[] args) {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-hdr.txt";
-        try {
+        try (ProcessDeadline deadline = ProcessDeadline.start(10)) {
             if (args.length < 2) {
                 PanelIo.finish(output, "error=usage");
                 return;

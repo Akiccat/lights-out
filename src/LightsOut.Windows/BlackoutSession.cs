@@ -27,6 +27,7 @@ public sealed partial class BlackoutSession : IDisposable
     private volatile bool disposeRequested;
     private bool locked, suspended, activated, stopping, retryPending;
     private int refreshQueued;
+    private bool displayVerified;
     private nint taskbarShowHook;
     private uint shellPid;
     private bool managingTaskbar, taskbarChanged;
@@ -178,6 +179,10 @@ public sealed partial class BlackoutSession : IDisposable
                 case 0x312: // WM_HOTKEY
                     if (wp == 1) End("已使用紧急恢复键"); else if (wp == 2 && !shrink) Post(ChangePause);
                     break;
+                case 0x219: // WM_DEVICECHANGE may replace the monitor without changing its bounds.
+                    displayVerified = false;
+                    Reconcile();
+                    break;
                 case 0x7e: case 0x2e0: End("显示布局已变化，请重新选择显示器"); break;
                 case 0x2b1:
                     if (wp == 7 || wp == 8) { locked = wp == 7; Reconcile(); }
@@ -223,8 +228,12 @@ public sealed partial class BlackoutSession : IDisposable
             }
             return;
         }
-        if (!DesktopCatalog.Displays().Any(d => d.DeviceId == record.Display.DeviceId && d.Bounds == record.Display.Bounds))
-        { End("目标显示器已变化"); return; }
+        if (!displayVerified)
+        {
+            if (!DesktopCatalog.Displays().Any(d => d.DeviceId == record.Display.DeviceId && d.Bounds == record.Display.Bounds))
+            { End("目标显示器已变化"); return; }
+            displayVerified = true;
+        }
         surface.Show(record.Display.Bounds, record.Layout.ClientArea);
         if (!managingTaskbar || taskbarChanged)
         {
@@ -238,6 +247,7 @@ public sealed partial class BlackoutSession : IDisposable
 
     private void Hide()
     {
+        displayVerified = false;
         surface.Hide();
         try
         {

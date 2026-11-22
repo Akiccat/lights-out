@@ -27,25 +27,18 @@ internal static class MonitorTool
     /// <summary>Runs an entry class with the given arguments and returns its key/value result.</summary>
     internal static async Task<Dictionary<string, string>> RunAsync(MonitorAdb adb, string entry, string[] arguments, CancellationToken token)
     {
+        if (!ResidentEntries.Contains(entry)) throw new ArgumentException("不支持的显示器工具。", nameof(entry));
         await EnsureAsync(adb, token);
-        if (ResidentEntries.Contains(entry) && await TryResidentAsync(adb, entry, arguments, token) is { } reply) return reply;
-        return await SpawnAsync(adb, entry, arguments, token);
-    }
-
-    /// <summary>
-    /// The picture service counts its clients: after a handful of short-lived ones it stops
-    /// answering, so the tool is kept running and fed over an adb port forward. Anything the
-    /// resident process cannot serve falls back to one process per call.
-    /// </summary>
-    private static async Task<Dictionary<string, string>?> TryResidentAsync(MonitorAdb adb, string entry, string[] arguments, CancellationToken token)
-    {
-        var device = adb.Device;
-        if (device is null) return null;
+        var device = adb.Device ?? throw new IOException("请先连接显示器。");
+        using var startup = CancellationTokenSource.CreateLinkedTokenSource(token);
+        startup.CancelAfter(TimeSpan.FromSeconds(15));
         try
         {
-            if (!await EnsureResidentAsync(adb, device, token)) return null;
+            if (!await EnsureResidentAsync(adb, device, startup.Token))
+                throw new IOException("电视工具未就绪，本次操作已停止。");
         }
-        catch (Exception ex) when (Transient(ex, token)) { return null; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        { throw new TimeoutException("等待电视工具就绪超时，本次操作已停止。"); }
         try
         {
             var result = await SendAsync([entry, .. arguments], token);
@@ -73,9 +66,9 @@ internal static class MonitorTool
         List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory,
             "PictureTool", "daemon", DaemonPort.ToString(CultureInfo.InvariantCulture), DaemonReady];
         await adb.ShellAsync([TvService([.. parts])], token);
-        for (int attempt = 0; attempt < 16; attempt++)
+        for (int attempt = 0; attempt < 6; attempt++)
         {
-            await Task.Delay(attempt < 2 ? 250 : 1000, token);
+            await Task.Delay(attempt switch { 0 => 250, 1 => 500, 2 => 1000, _ => 2000 }, token);
             string text;
             try { text = (await adb.ShellAsync(["cat", DaemonReady], token)).Trim(); }
             catch (IOException) { text = ""; }
@@ -138,25 +131,6 @@ internal static class MonitorTool
 
     internal static int Value(Dictionary<string, string> result, string key, int fallback = -1) =>
         result.TryGetValue(key, out var text) && int.TryParse(text, CultureInfo.InvariantCulture, out var value) ? value : fallback;
-
-    private static async Task<Dictionary<string, string>> SpawnAsync(MonitorAdb adb, string entry, string[] arguments, CancellationToken token)
-    {
-        var result = RemoteDirectory + "/" + entry + ".txt";
-        await adb.ShellAsync(["rm", "-f", result], token);
-        List<string> parts = ["CLASSPATH=" + CacheJar, "/system/bin/app_process", CacheDirectory, entry];
-        parts.AddRange(arguments);
-        parts.Add(result);
-        await adb.ShellAsync([TvService([.. parts])], token);
-        for (int attempt = 0; attempt < 10; attempt++)
-        {
-            string text;
-            try { text = (await adb.ShellAsync(["cat", result], token)).Trim(); }
-            catch (IOException) { text = ""; }
-            if (text.Length > 0) return Parse(text);
-            if (attempt < 9) await Task.Delay(attempt < 2 ? 250 : 1000, token);
-        }
-        throw new IOException("电视没有返回本次操作的结果，请刷新并核对当前值。");
-    }
 
     private static async Task EnsureAsync(MonitorAdb adb, CancellationToken token)
     {

@@ -13,8 +13,8 @@
     <ApplicationIcon>..\..\assets\LightsOut.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <MonitorJava Include="..\LightsOut.Monitor\*.java"/>
-    <PanelToolJava Include="..\LightsOut.PanelTool\*.java"/>
+    <MonitorJava Include="..\LightsOut.Monitor\*.java;..\LightsOut.Android\*.java"/>
+    <PanelToolJava Include="..\LightsOut.PanelTool\*.java;..\LightsOut.Android\*.java"/>
     <None Include="..\..\assets\Eclipse.png" Link="Assets\Eclipse.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\assets\CrtChassis.png;..\..\assets\CrtPhosphor.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\assets\LightsOut.ico" Link="Assets\LightsOut.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>

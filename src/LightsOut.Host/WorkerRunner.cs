@@ -43,15 +43,18 @@ internal static class WorkerRunner
             await pipe.WaitForConnectionAsync(startup.Token);
             using var writer = new StreamWriter(pipe, leaveOpen: true) { AutoFlush = true };
             await writer.WriteLineAsync("GO".AsMemory(), startup.Token);
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(8));
+            using var completion = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            await process.WaitForExitAsync(completion.Token);
             if (!File.Exists(resultPath))
                 return new OperationResult(false, $"窗口操作进程未返回结果（退出码 {process.ExitCode}）。");
             return JsonFiles.Read<OperationResult>(resultPath);
         }
         catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException or System.ComponentModel.Win32Exception)
         {
-            if (!process.HasExited) process.Kill();
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            try { if (!process.HasExited) process.Kill(); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            await process.WaitForExitAsync(cleanup.Token);
             return new OperationResult(false, "窗口操作超时或无法建立保护：" + ex.Message);
         }
     }

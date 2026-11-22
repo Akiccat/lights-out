@@ -15,16 +15,6 @@ import java.nio.charset.StandardCharsets;
 final class PanelIo {
     private PanelIo() { }
 
-    static void killStalledProcess() {
-        // The vendor read is in JNI and may ignore interruption. This PID belongs to the
-        // standalone panel helper, so its termination also releases the stuck native thread.
-        try {
-            android.os.Process.killProcess(android.os.Process.myPid());
-        } finally {
-            Runtime.getRuntime().halt(1);
-        }
-    }
-
     static void finish(String path, String text) {
         write(path, text);
         Runtime.getRuntime().halt(0);

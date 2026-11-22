@@ -41,7 +41,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $sdkDirectory "sdk\$sdkVersion\dotne
     $validArchive = (Test-Path -LiteralPath $archivePath) -and ((Get-FileHash -LiteralPath $archivePath -Algorithm SHA512).Hash -eq $expectedHash)
     if (-not $validArchive) {
         Write-Host "Downloading .NET SDK $sdkVersion into this project..."
-        $downloadArguments = @('--fail', '--location', '--retry', '2', '--connect-timeout', '20', '--max-time', '600', '--output', $archivePath)
+        $downloadArguments = @('--fail', '--location', '--retry', '2', '--retry-max-time', '120', '--connect-timeout', '20', '--max-time', '480', '--output', $archivePath)
         if ($Proxy) { $downloadArguments += @('--proxy', $Proxy) }
         $downloadArguments += "https://dotnetcli.blob.core.windows.net/dotnet/Sdk/$sdkVersion/dotnet-sdk-$sdkVersion-win-x64.zip"
         & curl.exe @downloadArguments

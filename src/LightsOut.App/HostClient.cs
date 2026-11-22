@@ -90,9 +90,19 @@ internal static class HostClient
         start.RedirectStandardError = start.RedirectStandardOutput = true;
         start.StandardOutputEncoding = start.StandardErrorEncoding = System.Text.Encoding.UTF8;
         using var process = Process.Start(start) ?? throw new IOException("无法启动恢复组件。");
-        var output = process.StandardOutput.ReadToEndAsync();
-        var error = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync();
-        return (await output + await error).Trim();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var output = process.StandardOutput.ReadToEndAsync(deadline.Token);
+        var error = process.StandardError.ReadToEndAsync(deadline.Token);
+        try
+        {
+            await Task.WhenAll(output, error, process.WaitForExitAsync(deadline.Token)).WaitAsync(deadline.Token);
+            return (await output + await error).Trim();
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            try { if (!process.HasExited) process.Kill(); }
+            catch (InvalidOperationException) when (process.HasExited) { }
+            throw new TimeoutException("恢复操作超时，请查看会话恢复记录。");
+        }
     }
 }

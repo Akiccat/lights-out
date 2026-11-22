@@ -5,8 +5,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
-import android.os.IBinder;
-import android.os.Parcel;
+import lightsout.runtime.ProcessDeadline;
 import android.provider.Settings;
 
 import java.io.IOException;
@@ -15,7 +14,6 @@ import java.net.ServerSocket;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 
 /**
@@ -33,9 +31,6 @@ import java.util.function.BooleanSupplier;
  */
 final class AdbKeepAlive {
     static final int PORT = 5555;
-    private static final String TV_SERVICE = "TvService";
-    private static final String TV_INTERFACE = "mitv.internal.ITvService";
-    private static final int TV_EXECUTE = 3;
     private static final String PREFERENCES = "guardian";
     private static final String LAST = "last";
     private static final String FAILURES = "failures";
@@ -55,20 +50,10 @@ final class AdbKeepAlive {
         "adb_wifi_enabled"
     };
 
-    private static final String[] COMMANDS = {
-        "settings put global development_settings_enabled 1",
-        "settings put global adb_enabled 1",
-        "settings put global adb_wifi_enabled 1",
-        "setprop service.adb.tcp.port 5555",
-        "setprop persist.adb.tcp.port 5555",
-        "setprop persist.appcontrol_w_mask -134250497",
-        "setprop ctl.restart adbd"
-    };
-
     private AdbKeepAlive() { }
 
     /** True when something already listens on the ADB port, which means adbd is running. */
-    static boolean listening() {
+    static synchronized boolean listening() {
         try (ServerSocket probe = new ServerSocket()) {
             probe.setReuseAddress(true);
             probe.bind(new InetSocketAddress("127.0.0.1", PORT));
@@ -86,16 +71,15 @@ final class AdbKeepAlive {
      * One scheduled pass. A listening port means there is nothing to do; otherwise the daemon is
      * restored and the outcome is recorded either way.
      */
-    private static final AtomicBoolean checking = new AtomicBoolean();
-
     static String check(Context context) {
-        return check(context, () -> false);
+        long generation = GuardianJobService.stopGeneration();
+        return check(context, () -> GuardianJobService.stopGeneration() != generation);
     }
 
     static String check(Context context, BooleanSupplier cancelled) {
-        if (!checking.compareAndSet(false, true)) return "busy";
-        try { return checkOnce(context, cancelled); }
-        finally { checking.set(false); }
+        try (ProcessDeadline deadline = ProcessDeadline.start(15)) {
+            return checkOnce(context, cancelled);
+        } catch (ProcessDeadline.Busy busy) { return "busy"; }
     }
 
     private static String checkOnce(Context context, BooleanSupplier cancelled) {
@@ -121,20 +105,23 @@ final class AdbKeepAlive {
 
     /**
      * Takes each switch to zero and back, so the system sees the same transition as a user toggle,
-     * then waits for the port. The service route is a last resort: it only works for callers the
-     * display trusts, so its answer is recorded rather than relied upon.
+     * then waits for the port once. Only Android's settings API is used.
      */
     private static String restore(Context context, BooleanSupplier cancelled) {
         String switches = flip(context, cancelled);
-        boolean up = waitFor(4000, cancelled);
-        if (cancelled.getAsBoolean()) return "stopped";
-        String service = up ? "skipped" : execute(join(COMMANDS));
-        if (!up) up = waitFor(6000, cancelled);
-        return "switches=" + switches + " tvservice=" + service + " adbd=" + (up ? "up" : "down");
+        if (!"ok".equals(switches) || cancelled.getAsBoolean()) return "switches=" + switches;
+        boolean up = waitFor(6000, cancelled);
+        return "switches=ok adbd=" + (up ? "up" : "down");
     }
 
     /** Applies the switches without the transition, to check the grant without touching adbd. */
     static String probe(Context context) {
+        try (ProcessDeadline deadline = ProcessDeadline.start(15)) {
+            return probeSettings(context);
+        } catch (ProcessDeadline.Busy busy) { return "busy"; }
+    }
+
+    private static String probeSettings(Context context) {
         ContentResolver resolver = context.getContentResolver();
         for (String key : SWITCHES) {
             try {
@@ -182,10 +169,11 @@ final class AdbKeepAlive {
     static long nextDelay(Context context, String result) {
         long configured = interval(context);
         if (result.contains("adbd=up") || "busy".equals(result)) return configured;
-        if ("offline".equals(result)) return Math.max(configured, 60_000L);
+        if (result.contains("SecurityException")) return Math.max(configured, 900_000L);
+        long minimum = "offline".equals(result) ? Math.max(configured, 60_000L) : configured;
         int failures = preferences(context).getInt(FAILURES, 0);
-        int exponent = Math.max(0, Math.min(5, failures - 1));
-        return Math.min(GuardianJobService.RETRY << exponent, Math.max(300_000L, configured));
+        int exponent = Math.max(0, Math.min(4, failures - 1));
+        return Math.min(minimum << exponent, Math.max(300_000L, configured));
     }
 
     /** Applies one setting, "enabled=0" or "interval=120", then reports the whole configuration. */
@@ -241,12 +229,12 @@ final class AdbKeepAlive {
     private static boolean online(Context context) {
         try {
             ConnectivityManager manager = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
-            if (manager == null) return true;
+            if (manager == null) return false;
             NetworkInfo network = manager.getActiveNetworkInfo();
             return network != null && network.isConnected();
         } catch (Throwable unknown) {
-            // Cannot tell, so try rather than skip: a failed pass is recorded and retried anyway.
-            return true;
+            // Wait for a confirmed network before attempting a settings transition.
+            return false;
         }
     }
 
@@ -262,7 +250,7 @@ final class AdbKeepAlive {
             if (working) {
                 editor.putInt(FAILURES, 0);
                 editor.remove(SINCE);
-            } else {
+            } else if (!result.startsWith("probe=")) {
                 int failures = preferences.getInt(FAILURES, 0) + 1;
                 editor.putInt(FAILURES, failures);
                 if (failures == 1) editor.putLong(SINCE, System.currentTimeMillis());
@@ -310,39 +298,4 @@ final class AdbKeepAlive {
         }
     }
 
-    private static String join(String[] commands) {
-        StringBuilder text = new StringBuilder();
-        for (String command : commands) {
-            if (text.length() > 0) text.append(';');
-            text.append(command);
-        }
-        return text.toString();
-    }
-
-    private static String execute(String command) {
-        IBinder binder;
-        try {
-            // ServiceManager is hidden from the public SDK, so it is reached by name.
-            binder = (IBinder) Class.forName("android.os.ServiceManager")
-                    .getMethod("getService", String.class).invoke(null, TV_SERVICE);
-        } catch (Throwable hidden) {
-            return "no_service_manager";
-        }
-        if (binder == null) return "no_tvservice";
-        Parcel data = Parcel.obtain();
-        Parcel reply = Parcel.obtain();
-        try {
-            data.writeInterfaceToken(TV_INTERFACE);
-            // TvService splits its argument on whitespace, so the shell sees ${IFS} instead.
-            data.writeString(command.replace(" ", "${IFS}"));
-            binder.transact(TV_EXECUTE, data, reply, 0);
-            reply.readException();
-            return "ok";
-        } catch (Throwable failure) {
-            return failure.getClass().getSimpleName();
-        } finally {
-            reply.recycle();
-            data.recycle();
-        }
-    }
 }

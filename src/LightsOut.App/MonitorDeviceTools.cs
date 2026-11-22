@@ -108,8 +108,11 @@ public sealed partial class MonitorPanel
     /// <summary>Turns the guardian's status line into words.</summary>
     private static string DescribeGuardian(string status)
     {
-        string running = status.Contains("adbd=up", StringComparison.Ordinal) ? "无线 ADB 正在运行"
-            : status.Contains("adbd=down", StringComparison.Ordinal) ? "无线 ADB 未运行"
+        int at = status.IndexOf("last=", StringComparison.Ordinal);
+        string last = at < 0 ? status : status[(at + 5)..];
+        string current = at < 0 ? status : status[..at];
+        string running = current.Contains("adbd=up", StringComparison.Ordinal) ? "无线 ADB 正在运行"
+            : current.Contains("adbd=down", StringComparison.Ordinal) ? "无线 ADB 未运行"
             : "状态未知";
         string streak = "";
         int failAt = status.IndexOf("fail=", StringComparison.Ordinal);
@@ -129,9 +132,6 @@ public sealed partial class MonitorPanel
                 streak = " · 连续失败 " + failures + " 次" + since;
             }
         }
-        int at = status.IndexOf("last=", StringComparison.Ordinal);
-        if (at < 0) return running + streak + " · 尚无记录";
-        string last = status[(at + 5)..];
         string described =
             last == "never" ? "还没执行过"
             : last == "adbd=up" ? "最近一次检查正常"
@@ -140,7 +140,7 @@ public sealed partial class MonitorPanel
             : last.Contains("adbd=up", StringComparison.Ordinal) ? "上次恢复成功"
             : last.Contains("switches=ok", StringComparison.Ordinal) ? "开关已写入，但 ADB 仍未启动"
             : "上次恢复未生效（" + last.Replace("switches=", "开关 ").Replace("tvservice=", "电视服务 ") + "）";
-        return running + streak + " · " + described;
+        return at < 0 ? described : running + streak + " · " + described;
     }
 
     private void ConfirmButton(string label, string explanation, Func<Task> action)
@@ -274,16 +274,15 @@ public sealed partial class MonitorPanel
             ControlRow("当前状态", Label(ex.Message));
             ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
         }
-        ConfirmButton("立即恢复无线 ADB", "会重启显示器的 ADB 服务，连接会短暂中断，随后自动重连。只在保活没有生效时使用。", async () =>
+        ConfirmButton("立即恢复无线 ADB", "先检查无线 ADB；如果端口未就绪且已联网，会尝试恢复。恢复期间连接可能短暂中断。", async () =>
         {
             var report = await MonitorCompanion.GuardianAsync(adb, true, Token);
             if (report.Status == "busy")
             {
-                Notice.Text = "显示器已有检查正在进行。";
+                Notice.Text = "电视端正在处理其他操作，请稍后再试。";
                 return;
             }
-            Notice.Text = "已请求恢复 · " + DescribeGuardian(report.Status);
-            await Task.Delay(2000, Token);
+            Notice.Text = "已完成检查 · " + DescribeGuardian(report.Status);
         });
         Heading("维护");
         ToolsList.Children.Add(ActionButton("选择 APK 并安装", async () =>

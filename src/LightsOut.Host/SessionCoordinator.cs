@@ -49,7 +49,12 @@ internal static class SessionCoordinator
                 result?.Success == true, current?.Paused == true, shrink, layout.ClientArea, result?.ActualClientArea,
                 current != null && result?.Success == true ? BlackoutSession.RestoreShortcut : null));
         }
-        var controlTask = ServeControlAsync(active, stop, recovered.Task, Control, lifetime.Token);
+        int restoreClient = 0;
+        var controlTask = ServeControlAsync(active, () =>
+        {
+            Volatile.Write(ref restoreClient, 1);
+            stop.TrySetResult();
+        }, recovered.Task, Control, lifetime.Token);
         ConsoleCancelEventHandler cancel = (_, e) => { e.Cancel = true; stop.TrySetResult(); };
         if (notify is null) Console.CancelKeyPress += cancel;
         OperationResult? recovery = null;
@@ -157,7 +162,7 @@ internal static class SessionCoordinator
             recovered.TrySetResult(recovery);
             Console.WriteLine(recovery.Message);
             // Allow a connected restore command to receive the result before cancellation.
-            if (stop.Task.IsCompleted)
+            if (Volatile.Read(ref restoreClient) != 0)
             {
                 try { await controlTask.WaitAsync(TimeSpan.FromSeconds(2)); }
                 catch (TimeoutException) { }
@@ -172,7 +177,7 @@ internal static class SessionCoordinator
         return applied && recovery is { Success: true } ? 0 : 1;
     }
 
-    private static async Task ServeControlAsync(ActiveSession active, TaskCompletionSource stop,
+    private static async Task ServeControlAsync(ActiveSession active, Action requestRestore,
         Task<OperationResult> recovered, Func<string, ControlReply> control, CancellationToken cancellation)
     {
         while (!cancellation.IsCancellationRequested)
@@ -191,12 +196,14 @@ internal static class SessionCoordinator
                     ControlReply reply;
                     try { reply = control(command ?? ""); }
                     catch (InvalidOperationException ex) { reply = new(false, ex.Message); }
-                    await writer.WriteLineAsync(JsonSerializer.Serialize(reply));
+                    await writer.WriteLineAsync(JsonSerializer.Serialize(reply).AsMemory(), readDeadline.Token);
                     continue;
                 }
-                stop.TrySetResult();
+                requestRestore();
                 var result = await recovered.WaitAsync(cancellation);
-                await writer.WriteLineAsync(JsonSerializer.Serialize(result));
+                using var replyDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+                replyDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+                await writer.WriteLineAsync(JsonSerializer.Serialize(result).AsMemory(), replyDeadline.Token);
                 return;
             }
             catch (IOException) { }

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
@@ -21,11 +22,48 @@ internal static class MonitorDiscovery
                 n.NetworkInterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet)
             .SelectMany(n => n.GetIPProperties().UnicastAddresses)
             .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork).Select(a => a.Address).Distinct();
-        var results = await Task.WhenAll(addresses.Select(a => SearchInterfaceAsync(a, token)));
-        return results.SelectMany(r => r).DistinctBy(r => r.Address).OrderBy(r => r.Name).ToArray();
+        var locations = new ConcurrentDictionary<IPAddress, Uri>();
+        using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
+        scan.CancelAfter(TimeSpan.FromSeconds(6));
+        var parallel = new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = scan.Token };
+        try
+        {
+            await Parallel.ForEachAsync(addresses, parallel, async (address, ct) =>
+            {
+                foreach (var pair in await SearchInterfaceAsync(address, ct))
+                    locations.TryAdd(pair.Key, pair.Value);
+            });
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        parallel.CancellationToken = token;
+        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
+            { Timeout = TimeSpan.FromSeconds(3), MaxResponseContentBufferSize = 256 * 1024 };
+        var results = new ConcurrentBag<NetworkDisplay>();
+        using var namesDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        namesDeadline.CancelAfter(TimeSpan.FromSeconds(3));
+        await Parallel.ForEachAsync(locations, parallel, async (pair, ct) =>
+        {
+            string name = "显示设备";
+            if (namesDeadline.IsCancellationRequested)
+            {
+                ct.ThrowIfCancellationRequested();
+                results.Add(new NetworkDisplay(pair.Key, name));
+                return;
+            }
+            try
+            {
+                var xml = await http.GetStringAsync(pair.Value, namesDeadline.Token);
+                using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
+                var value = XDocument.Load(reader).Descendants().FirstOrDefault(n => n.Name.LocalName == "friendlyName")?.Value.Trim();
+                if (!string.IsNullOrWhiteSpace(value)) name = value;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or XmlException || ex is OperationCanceledException && !ct.IsCancellationRequested) { }
+            results.Add(new NetworkDisplay(pair.Key, name));
+        });
+        return results.OrderBy(r => r.Name).ToArray();
     }
 
-    private static async Task<List<NetworkDisplay>> SearchInterfaceAsync(IPAddress local, CancellationToken token)
+    private static async Task<Dictionary<IPAddress, Uri>> SearchInterfaceAsync(IPAddress local, CancellationToken token)
     {
         var devices = new Dictionary<IPAddress, Uri>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -36,7 +74,7 @@ internal static class MonitorDiscovery
             udp.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
             const string query = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n";
             await udp.SendAsync(Encoding.ASCII.GetBytes(query), new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1900), timeout.Token);
-            while (!timeout.IsCancellationRequested)
+            while (!timeout.IsCancellationRequested && devices.Count < 128)
             {
                 var reply = await udp.ReceiveAsync(timeout.Token);
                 var location = Encoding.ASCII.GetString(reply.Buffer).Split("\r\n")
@@ -46,23 +84,8 @@ internal static class MonitorDiscovery
                     devices.TryAdd(ip, uri);
             }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
         catch (SocketException) { }
-        using var http = new HttpClient(new SocketsHttpHandler { UseProxy = false, AllowAutoRedirect = false })
-            { Timeout = TimeSpan.FromSeconds(3), MaxResponseContentBufferSize = 256 * 1024 };
-        var names = await Task.WhenAll(devices.Select(async pair =>
-        {
-            try
-            {
-                var xml = await http.GetStringAsync(pair.Value, token);
-                using var reader = XmlReader.Create(new StringReader(xml), new XmlReaderSettings { DtdProcessing = DtdProcessing.Prohibit });
-                var doc = XDocument.Load(reader);
-                var name = doc.Descendants().FirstOrDefault(n => n.Name.LocalName == "friendlyName")?.Value.Trim();
-                return new NetworkDisplay(pair.Key, string.IsNullOrWhiteSpace(name) ? "显示设备" : name);
-            }
-            catch (Exception ex) when (ex is HttpRequestException or XmlException || ex is TaskCanceledException && !token.IsCancellationRequested)
-            { return new NetworkDisplay(pair.Key, "显示设备"); }
-        }));
-        return names.ToList();
+        return devices;
     }
 }

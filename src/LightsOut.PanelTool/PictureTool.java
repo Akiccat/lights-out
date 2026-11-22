@@ -1,3 +1,4 @@
+import lightsout.runtime.ProcessDeadline;
 import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -58,12 +59,13 @@ public final class PictureTool {
                 return;
             }
             // The last argument is the result file; the command itself does not need it.
-            PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
-        } catch (ReadTimeout timeout) {
-            try {
-                PanelIo.write(output, timeout.reply);
-            } finally {
-                PanelIo.killStalledProcess();
+            try (ProcessDeadline deadline = ProcessDeadline.start(10)) {
+                try {
+                    PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
+                } catch (ReadTimeout timeout) {
+                    try { PanelIo.write(output, timeout.reply); }
+                    finally { ProcessDeadline.killOwnProcess(); }
+                }
             }
         } catch (Throwable failure) {
             PanelIo.finish(output, "error=" + describe(failure));

@@ -33,7 +33,7 @@ try {
         Invoke-BuildTool "$jdk\keytool.exe" @('-genkeypair','-storetype','PKCS12','-keystore',$store,'-storepass:env','LIGHTSOUT_SIGN_PASS','-alias','lightsout','-keyalg','RSA','-keysize','3072','-validity','10000','-dname','CN=Lights Out')
     }
     $env:LIGHTSOUT_SIGN_PASS = [IO.File]::ReadAllText($secret)
-    $sources = @(Get-ChildItem -LiteralPath $source -Filter '*.java' -File | ForEach-Object FullName)
+    $sources = @(Get-ChildItem -LiteralPath $source,(Join-Path $project 'src\LightsOut.Android') -Filter '*.java' -File | ForEach-Object FullName)
     Invoke-BuildTool "$jdk\javac.exe" (@('--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',$android,'-d',$classes) + $sources)
     $bytecode = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter '*.class' | ForEach-Object FullName)
     Invoke-BuildTool "$jdk\java.exe" (@('-cp',"$buildTools\lib\d8.jar",'com.android.tools.r8.D8','--min-api','28','--lib',$android,'--output',$stage) + $bytecode)

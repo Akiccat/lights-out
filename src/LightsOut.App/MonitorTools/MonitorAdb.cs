@@ -51,20 +51,46 @@ internal sealed class MonitorAdb : IDisposable
         var stage = Directory.CreateDirectory(Path.Combine(Root, "install-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(2), MaxResponseContentBufferSize = 16 * 1024 * 1024 };
-            var zip = await http.GetByteArrayAsync(Download, token);
-            if (!Convert.ToHexString(SHA256.HashData(zip)).Equals(PackageHash, StringComparison.Ordinal))
-                throw new InvalidDataException("Google 连接组件校验失败，请重新下载。");
-            using var archive = new ZipArchive(new MemoryStream(zip), ZipArchiveMode.Read);
-            foreach (var name in new[] { "adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "NOTICE.txt", "source.properties" })
-            {
-                var entry = archive.GetEntry("platform-tools/" + name) ?? throw new InvalidDataException("连接组件不完整。");
-                entry.ExtractToFile(Path.Combine(stage, name));
-            }
+            await DownloadToolsAsync(stage, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
             try { Directory.Move(stage, Tools); }
             catch (IOException) when (Installed) { }
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    private static async Task DownloadToolsAsync(string stage, CancellationToken token)
+    {
+        const int maxBytes = 16 * 1024 * 1024;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        using var http = new HttpClient();
+        using var response = await http.GetAsync(Download, HttpCompletionOption.ResponseHeadersRead, deadline.Token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        if (response.Content.Headers.ContentLength > maxBytes) throw new InvalidDataException("连接组件下载过大。");
+        using var archiveFile = new FileStream(Path.Combine(stage, "download.zip"), FileMode.CreateNew, FileAccess.ReadWrite,
+            FileShare.None, 64 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        using var source = await response.Content.ReadAsStreamAsync(deadline.Token).ConfigureAwait(false);
+        var buffer = new byte[64 * 1024];
+        int count;
+        while ((count = await source.ReadAsync(buffer, deadline.Token).ConfigureAwait(false)) > 0)
+        {
+            if (archiveFile.Position + count > maxBytes) throw new InvalidDataException("连接组件下载过大。");
+            hash.AppendData(buffer, 0, count);
+            await archiveFile.WriteAsync(buffer.AsMemory(0, count), deadline.Token).ConfigureAwait(false);
+        }
+        if (!Convert.ToHexString(hash.GetHashAndReset()).Equals(PackageHash, StringComparison.Ordinal))
+            throw new InvalidDataException("Google 连接组件校验失败，请重新下载。");
+        archiveFile.Position = 0;
+        using var archive = new ZipArchive(archiveFile, ZipArchiveMode.Read);
+        foreach (var name in new[] { "adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "NOTICE.txt", "source.properties" })
+        {
+            var entry = archive.GetEntry("platform-tools/" + name) ?? throw new InvalidDataException("连接组件不完整。");
+            using var data = entry.Open();
+            using var output = File.Create(Path.Combine(stage, name));
+            await data.CopyToAsync(output, deadline.Token).ConfigureAwait(false);
+        }
     }
 
     private static string Address(string text, int defaultPort)
@@ -112,13 +138,18 @@ internal sealed class MonitorAdb : IDisposable
             job.Add(server);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(6));
+            int probeDelayMs = 100;
             while (true)
             {
                 deadline.Token.ThrowIfCancellationRequested();
                 if (server == null || server.HasExited) break;
                 using var probe = new TcpClient();
                 try { await probe.ConnectAsync(IPAddress.Loopback, port, deadline.Token); return; }
-                catch (SocketException) { await Task.Delay(100, deadline.Token); }
+                catch (SocketException)
+                {
+                    await Task.Delay(probeDelayMs, deadline.Token);
+                    probeDelayMs = Math.Min(800, probeDelayMs * 2);
+                }
             }
             throw new IOException("连接组件提前退出，请重新连接。");
         }

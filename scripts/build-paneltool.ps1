@@ -18,7 +18,7 @@ try {
     & (Join-Path $PSScriptRoot 'initialize.ps1')
     New-Item -ItemType Directory -Force -Path $classes,(Split-Path -Parent $output) | Out-Null
     $env:JAVA_TOOL_OPTIONS = '-XX:-UsePerfData "-Djava.io.tmpdir={0}" "-Duser.home={1}\.tools\profile"' -f $env:TEMP,$project
-    $sources = @(Get-ChildItem -LiteralPath $source -Filter '*.java' -File | ForEach-Object FullName)
+    $sources = @(Get-ChildItem -LiteralPath $source,(Join-Path $project 'src\LightsOut.Android') -Filter '*.java' -File | ForEach-Object FullName)
     Invoke-BuildTool "$jdk\javac.exe" (@('--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',$android,'-d',$classes) + $sources)
     $bytecode = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter '*.class' | ForEach-Object FullName)
     Invoke-BuildTool "$jdk\java.exe" (@('-cp',"$buildTools\lib\d8.jar",'com.android.tools.r8.D8','--min-api','28','--lib',$android,'--output',$output) + $bytecode)

@@ -208,16 +208,10 @@ internal static class PictureSettings
                 throw new IOException("当前固件没有返回 RGB 增益，请从屏上菜单调节。");
         gains[channel] = value;
 
-        // Commit the three channels through the factory API; firmware without it falls back to
-        // the stored settings and the readback below reports the truth either way.
-        try
-        {
-            var result = await MonitorTool.RunAsync(adb, "PictureTool", ["colorGains",
-                gains[0].ToString(CultureInfo.InvariantCulture), gains[1].ToString(CultureInfo.InvariantCulture),
-                gains[2].ToString(CultureInfo.InvariantCulture)], token);
-            if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受 RGB 增益：" + error);
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException) { /* Stored settings below still apply. */ }
+        var result = await MonitorTool.RunAsync(adb, "PictureTool", ["colorGains",
+            gains[0].ToString(CultureInfo.InvariantCulture), gains[1].ToString(CultureInfo.InvariantCulture),
+            gains[2].ToString(CultureInfo.InvariantCulture)], token);
+        if (MonitorTool.Value(result, "status") != 0) throw new IOException("电视未确认 RGB 增益，请刷新后核对。");
         await adb.ShellAsync(["settings", "put", "global", ColorGain[0].Key, gains[0].ToString(CultureInfo.InvariantCulture), "&&",
             "settings", "put", "global", ColorGain[1].Key, gains[1].ToString(CultureInfo.InvariantCulture), "&&",
             "settings", "put", "global", ColorGain[2].Key, gains[2].ToString(CultureInfo.InvariantCulture)], token);
@@ -228,20 +222,17 @@ internal static class PictureSettings
     /// <summary>Large backlight jumps make the panel overshoot, so the value is walked there.</summary>
     private static async Task<int> WriteBacklightAsync(MonitorAdb adb, PictureControl control, int value, CancellationToken token)
     {
-        if (!(await ReadAsync(adb, [control], token)).ContainsKey(control.Key))
+        var previous = await ReadAsync(adb, [control], token);
+        if (!previous.TryGetValue(control.Key, out var stored))
             throw new IOException("当前固件没有返回这项设置，请从屏上菜单调节。");
-        var stored = (await adb.ShellAsync(["settings", "get", "global", control.Key], token)).Trim();
-        int current = int.TryParse(stored, CultureInfo.InvariantCulture, out var parsed) ? Math.Clamp(parsed, 0, 100) : value;
+        int current = Math.Clamp(stored, 0, 100);
         int step = Math.Max(1, (int)Math.Ceiling(Math.Abs(value - current) / 12.0));
-        try
-        {
-            await MonitorTool.RunAsync(adb, "PictureTool", ["ramp", BacklightJni,
-                current.ToString(CultureInfo.InvariantCulture), value.ToString(CultureInfo.InvariantCulture),
-                step.ToString(CultureInfo.InvariantCulture), "12"], token);
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException) { /* One step below is enough. */ }
+        var result = await MonitorTool.RunAsync(adb, "PictureTool", ["ramp", BacklightJni,
+            current.ToString(CultureInfo.InvariantCulture), value.ToString(CultureInfo.InvariantCulture),
+            step.ToString(CultureInfo.InvariantCulture), "12"], token);
+        if (MonitorTool.Value(result, "applied") != value) throw new IOException("电视未确认背光调整，请刷新后核对。");
         await adb.ShellAsync(["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)], token);
         var read = await ReadAsync(adb, [control], token);
-        return read.TryGetValue(control.Key, out var actual) ? actual : value;
+        return read.TryGetValue(control.Key, out var actual) ? actual : throw new IOException("电视未返回保存的背光值。");
     }
 }

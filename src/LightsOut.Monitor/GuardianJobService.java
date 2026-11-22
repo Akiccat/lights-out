@@ -6,6 +6,7 @@ import android.app.job.JobScheduler;
 import android.app.job.JobService;
 import android.content.ComponentName;
 import android.content.Context;
+import android.os.SystemClock;
 
 /**
  * The only entry that keeps wireless ADB alive.
@@ -27,16 +28,13 @@ import android.content.Context;
  */
 public final class GuardianJobService extends JobService {
     private static final String TAG = "LightsOutGuardian";
-    /**
-     * Gap used while the port is missing. The system adds its own scheduling slack on top: measured
-     * on this display, fifteen seconds lands at twenty to fifty-five.
-     */
-    static final long RETRY = 15_000L;
+    private static volatile long stopGeneration;
     static final int JOB_A = 1;
     static final int JOB_B = 2;
     /** A status call while a pass is running must not touch the queue. */
     private static JobParameters active;
     private static boolean stopped;
+    private static long lastQueueCheck = -60_000L;
 
     @Override public boolean onStartJob(final JobParameters parameters) {
         final int id = parameters.getJobId();
@@ -62,12 +60,16 @@ public final class GuardianJobService extends JobService {
             }
             android.util.Log.i(TAG, "pass " + id + ": " + result);
             synchronized (GuardianJobService.class) {
+                boolean reschedule = false;
                 try {
                     if (!stopped && AdbKeepAlive.enabled(this))
-                        armNext(this, id, AdbKeepAlive.nextDelay(this, result));
+                        reschedule = !armNext(this, id, AdbKeepAlive.nextDelay(this, result));
+                } catch (RuntimeException unavailable) {
+                    reschedule = true;
+                    android.util.Log.w(TAG, "Could not schedule the next check", unavailable);
                 } finally {
                     active = null;
-                    if (!stopped) jobFinished(parameters, false);
+                    if (!stopped) jobFinished(parameters, reschedule);
                 }
             }
         }, "lightsout-guardian").start();
@@ -88,17 +90,22 @@ public final class GuardianJobService extends JobService {
     }
 
     /** Queues one check after the given delay on whichever slot is not running. */
-    static synchronized void armNext(Context context, int running, long delayMillis) {
-        if (!AdbKeepAlive.enabled(context) || (running == 0 && active != null)) return;
+    static synchronized boolean armNext(Context context, int running, long delayMillis) {
+        if (!AdbKeepAlive.enabled(context) || (running == 0 && active != null)) return false;
         JobScheduler jobs = scheduler(context);
-        if (jobs == null) return;
+        if (jobs == null) return false;
         int id = running == JOB_A ? JOB_B : JOB_A;
-        jobs.cancel(id);
-        jobs.schedule(new JobInfo.Builder(id, new ComponentName(context, GuardianJobService.class))
+        if (running == 0) jobs.cancel(JOB_B);
+        return schedule(context, jobs, id, delayMillis);
+    }
+
+    private static boolean schedule(Context context, JobScheduler jobs, int id, long delayMillis) {
+        return jobs.schedule(new JobInfo.Builder(id, new ComponentName(context, GuardianJobService.class))
                 .setPersisted(true)
                 .setMinimumLatency(Math.max(0L, delayMillis))
+                .setBackoffCriteria(Math.max(60_000L, AdbKeepAlive.interval(context)), JobInfo.BACKOFF_POLICY_EXPONENTIAL)
                 .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
-                .build());
+                .build()) == JobScheduler.RESULT_SUCCESS;
     }
 
     /**
@@ -107,6 +114,9 @@ public final class GuardianJobService extends JobService {
      */
     static synchronized void arm(Context context) {
         if ((active != null && !stopped) || !AdbKeepAlive.enabled(context)) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastQueueCheck < 60_000L) return;
+        lastQueueCheck = now;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
         if (active != null) {
@@ -115,16 +125,16 @@ public final class GuardianJobService extends JobService {
             return;
         }
         if (jobs.getPendingJob(JOB_A) != null || jobs.getPendingJob(JOB_B) != null) return;
-        jobs.schedule(new JobInfo.Builder(JOB_A, new ComponentName(context, GuardianJobService.class))
-                .setPersisted(true)
-                .setMinimumLatency(0)
-                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_NONE)
-                .build());
+        schedule(context, jobs, JOB_A, 0);
     }
+
+    static long stopGeneration() { return stopGeneration; }
 
     /** Drops both slots, which is how a disabled guardian stops waking the display. */
     static synchronized void stop(Context context) {
         stopped = true;
+        stopGeneration++;
+        lastQueueCheck = -60_000L;
         JobScheduler jobs = scheduler(context);
         if (jobs == null) return;
         jobs.cancel(JOB_A);

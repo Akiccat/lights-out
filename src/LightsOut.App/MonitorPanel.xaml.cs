@@ -19,7 +19,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private ContentDialog? openDialog;
     private readonly Microsoft.UI.WindowId owner;
     private readonly Queue<string> history = new();
-    private bool working;
+    private TaskCompletionSource? activeWork;
+    private bool working => activeWork != null;
     private CancellationToken Token { get; }
     private bool disposed;
     private Task? disconnecting;
@@ -101,7 +102,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private async Task WorkAsync(Func<Task> action)
     {
         if (working || lifetime.IsCancellationRequested) return;
-        working = true;
+        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        activeWork = completion;
         ReadProgress.Visibility = Visibility.Visible;
         ReadProgress.IsActive = true;
         enableNavigation(false);
@@ -126,7 +128,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         catch (Exception) when (lifetime.IsCancellationRequested) { }
         finally
         {
-            working = false;
+            activeWork = null;
+            completion.TrySetResult();
             if (!lifetime.IsCancellationRequested)
             {
                 ReadProgress.IsActive = false;
@@ -310,7 +313,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             await WorkAsync(async () =>
             {
                 try { await apply(target); committed = target; Record($"{title} · {target}"); }
-                catch { if (!Token.IsCancellationRequested) await RenderAsync(); throw; }
+                catch { if (!Token.IsCancellationRequested) slider.Value = committed; throw; }
             });
         }
         // A Slider handles pointer release on its thumb before the routed event reaches us.
@@ -515,11 +518,16 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             choice.Items.Add(firmware);
             choice.SelectedItem = firmware;
         }
+        var confirmed = choice.SelectedItem;
         choice.PlaceholderText = "尚未设置";
         choice.SelectionChanged += async (_, _) =>
         {
             if (choice.SelectedItem is ComboBoxItem item)
-                await WorkAsync(async () => { try { await Apply((int)item.Tag); } catch { await RenderAsync(); throw; } });
+                await WorkAsync(async () =>
+                {
+                    try { await Apply((int)item.Tag); confirmed = item; }
+                    catch { if (!Token.IsCancellationRequested) choice.SelectedItem = confirmed; throw; }
+                });
         };
         AutomationProperties.SetName(choice, field.Label);
         ControlRow(field.Label, choice);
@@ -585,7 +593,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         lifetime.Cancel();
         try { openDialog?.Hide(); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
-        try { await DisconnectAdbAsync(); }
+        try
+        {
+            var draining = Task.WhenAll(activeWork?.Task ?? Task.CompletedTask, connectionCheck ?? Task.CompletedTask);
+            try { await draining.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (TimeoutException) { /* Release the local ADB job below even if the operation is stuck. */ }
+            catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
+            await DisconnectAdbAsync();
+        }
         finally { Dispose(); }
     }
 
