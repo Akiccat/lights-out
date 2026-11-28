@@ -576,7 +576,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
                 InSection("清晰度与细节", () => Controls(
                     "picture_sharpness", "picture_dynamic_definition", "tv_picture_video_precision_detail",
-                    "tv_picture_video_noise_reduction", "tv_picture_video_aisr", "tv_picture_video_de_counter"));
+                    "tv_picture_video_noise_reduction", "tv_picture_video_aisr"));
 
                 InSection("运动与响应", () =>
                 {

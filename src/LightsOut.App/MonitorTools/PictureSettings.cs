@@ -82,9 +82,9 @@ internal static class PictureSettings
         new("颜色增强", "tv_picture_video_auto_color", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
         BlueStretch,
         new("精密细节", "tv_picture_video_precision_detail", 0, 1, [(0,"关闭"),(1,"开启")]),
-        new("降噪", "tv_picture_video_noise_reduction", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
-        new("AI 超分辨率", "tv_picture_video_aisr", 0, 1, [(0,"关闭"),(1,"开启")]),
-        new("去除轮廓", "tv_picture_video_de_counter", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")])
+        // The menu names these 强/中/弱/关闭 rather than low and high.
+        new("降噪", "tv_picture_video_noise_reduction", 0, 3, [(0,"关闭"),(1,"弱"),(2,"中"),(3,"强")]),
+        new("超分辨率增强", "tv_picture_video_aisr", 0, 1, [(0,"关闭"),(1,"开启")])
     ];
     public static readonly PictureControl[] Picture =
     [
