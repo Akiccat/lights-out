@@ -13,14 +13,6 @@ internal sealed record PictureControl(string Label, string Key, int Min, int Max
     /// <summary>Further stored keys the television keeps in step with this value.</summary>
     internal string[] Mirror { get; init; } = [];
 
-    /// <summary>
-    /// Some registers pack several values into one integer. Black correction shares the gamma
-    /// register: the low byte is the gamma mode, the next byte the correction level.
-    /// </summary>
-    internal int Shift { get; init; }
-
-    internal int Decode(int raw) => Shift == 0 ? raw : (raw >> Shift) & 0xFF;
-
     /// <summary>The ambient light switch takes effect through its observer, so it is not refreshed.</summary>
     internal bool Refresh { get; init; } = true;
 
@@ -45,10 +37,11 @@ internal static class PictureSettings
     internal static readonly PictureControl Gamut = new("色彩空间", "tv_picture_video_color_space", 0, 6,
         [(0, "自动"), (1, "屏本体"), (2, "sRGB"), (3, "Adobe RGB"), (5, "DCI-P3"), (6, "BT.709"), (4, "BT.2020")])
     { Mirror = ["tv_picture_advanced_video_color_space"] };
-    // The stored value is the packed gamma register, so only its second byte is shown here.
-    internal static readonly PictureControl BlackStretch = new("黑色校正", "picture_gamma_mode", 0, 3,
+    // Black correction has no settings listener; the television writes this register next to
+    // the stored key, so the key alone would sit there without moving the panel.
+    internal static readonly PictureControl BlackStretch = new("黑色校正", "picture_black_stretch", 0, 3,
         [(0, "关闭"), (1, "低"), (2, "中"), (3, "高")])
-    { Native = "g_video__vid_gamma_mode", Shift = 8 };
+    { Native = "g_video__vid_black_stretch" };
     private static readonly PictureControl[] Enhancements =
     [
         // These are applied by the television's own settings listener, so storing the value is
@@ -129,7 +122,7 @@ internal static class PictureSettings
         var lines = (await adb.ShellAsync(args.ToArray(), token)).Split('\n');
         if (lines.Length == fields.Length)
             for (int i = 0; i < fields.Length; i++)
-                if (int.TryParse(lines[i].Trim(), CultureInfo.InvariantCulture, out var value)) values[fields[i].Key] = fields[i].Decode(value);
+                if (int.TryParse(lines[i].Trim(), CultureInfo.InvariantCulture, out var value)) values[fields[i].Key] = value;
         return values;
     }
 
@@ -139,7 +132,6 @@ internal static class PictureSettings
         if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
         if (MonitorLight.IsLightKey(control.Key)) return await MonitorLight.WriteAsync(adb, control, value, token);
         if (control.Key == Memc) return await WriteMemcAsync(adb, value, token);
-        if (control.Key == BlackStretch.Key) return await WriteBlackStretchAsync(adb, value, token);
         if (control.Key == Backlight) return await WriteBacklightAsync(adb, control, value, token);
         if (control.Native is { } native) return await WriteNativeAsync(adb, control, native, value, token);
         if (ColorGain.Any(field => field.Key == control.Key)) return await WriteColorGainsAsync(adb, control, value, token);
@@ -186,27 +178,6 @@ internal static class PictureSettings
         await adb.ShellAsync([.. put], token);
         if (control.Refresh) await RefreshPictureAsync(adb, token);
         return applied;
-    }
-
-    /// <summary>
-    /// Black correction shares the gamma register with the gamma mode: the level sits in the
-    /// second byte and the mode in the lowest one, so the current mode is carried over.
-    /// </summary>
-    private static async Task<int> WriteBlackStretchAsync(MonitorAdb adb, int value, CancellationToken token)
-    {
-        var stored = await adb.ShellAsync(["settings", "get", "global", BlackStretch.Key], token);
-        int.TryParse(stored.Trim(), CultureInfo.InvariantCulture, out var raw);
-        int packed = (raw & ~(0xFF << BlackStretch.Shift)) | ((value & 0xFF) << BlackStretch.Shift);
-        var result = await MonitorTool.RunAsync(adb, "PictureTool",
-            ["set", BlackStretch.Native!, packed.ToString(CultureInfo.InvariantCulture)], token);
-        if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受黑色校正：" + error);
-        int applied = MonitorTool.Value(result, "applied");
-        int status = MonitorTool.Value(result, "status");
-        if (applied >= 0 && applied != packed) throw new IOException($"电视把黑色校正改成了 {BlackStretch.Decode(applied)}。");
-        if (applied < 0 && status != 0) throw new IOException("电视没有接受黑色校正。");
-        await adb.ShellAsync(["settings", "put", "global", BlackStretch.Key, packed.ToString(CultureInfo.InvariantCulture)], token);
-        await RefreshPictureAsync(adb, token);
-        return value;
     }
 
     /// <summary>
