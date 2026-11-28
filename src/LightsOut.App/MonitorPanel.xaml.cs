@@ -30,7 +30,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     internal static readonly (MonitorSection Section, string Title)[] Sections =
     [
-        (MonitorSection.Connection, "连接与组件"), (MonitorSection.Picture, "画质"), (MonitorSection.Light, "屏幕灯"),
+        (MonitorSection.Connection, "连接与组件"), (MonitorSection.Picture, "显示参数"), (MonitorSection.Light, "屏幕灯"),
         (MonitorSection.Games, "游戏辅助"),
         (MonitorSection.Sources, "输入与声音"), (MonitorSection.Remote, "遥控器"), (MonitorSection.Maintenance, "设备维护"),
         (MonitorSection.Presets, "我的预设")
@@ -40,6 +40,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private readonly Action<bool> enableNavigation;
     private readonly Action<bool> updateMenus;
     private bool ready;
+    private StackPanel? sectionHost;
 
     internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation, Action<bool> updateMenus)
     {
@@ -346,14 +347,55 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Grid.SetRow(control, stacked ? 1 : 0);
             Grid.SetColumnSpan(control, stacked ? 2 : 1);
         };
-        ToolsList.Children.Add(new Border { Child = row, Padding = new Thickness(0, 6, 0, 7),
+        Add(new Border { Child = row, Padding = new Thickness(0, 6, 0, 7),
             BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
                 global::Windows.UI.Color.FromArgb(255, 228, 219, 198)) });
     }
 
     private static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center,
         TextWrapping = TextWrapping.Wrap };
-    private void Heading(string text) => ToolsList.Children.Add(new TextBlock { Text = text, FontSize = 16, Margin = new Thickness(0,5,0,0) });
+    private void Heading(string text) => Add(new TextBlock { Text = text, FontSize = 16, Margin = new Thickness(0,5,0,0) });
+
+    /// <summary>Adds to the open section, or to the page when no section is open.</summary>
+    private void Add(FrameworkElement element) => (sectionHost ?? ToolsList).Children.Add(element);
+
+    private StackPanel SectionContent(string title, bool expanded)
+    {
+        var content = new StackPanel { Spacing = 4 };
+        var expander = new Expander
+        {
+            Header = new TextBlock { Text = title, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
+            Content = content,
+            IsExpanded = expanded,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
+        ToolsList.Children.Add(new Border
+        {
+            Child = expander,
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 253, 246)),
+            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 231, 223, 202)),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(12, 2, 12, 7),
+            Margin = new Thickness(0, 2, 0, 4)
+        });
+        return content;
+    }
+
+    private void InSection(string title, Action body, bool expanded = true)
+    {
+        var previous = sectionHost;
+        sectionHost = SectionContent(title, expanded);
+        try { body(); } finally { sectionHost = previous; }
+    }
+
+    private async Task InSectionAsync(string title, Func<Task> body, bool expanded = true)
+    {
+        var previous = sectionHost;
+        sectionHost = SectionContent(title, expanded);
+        try { await body(); } finally { sectionHost = previous; }
+    }
 
     private Button ActionButton(string title, Func<Task> action)
     {
@@ -386,7 +428,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             Grid.SetColumn(b, index % columns); Grid.SetRow(b, index / columns);
             grid.Children.Add(b); index++;
         }
-        if (index > 0) ToolsList.Children.Add(grid);
+        if (index > 0) Add(grid);
     }
 
     private void Range(string title, int min, int max, int current, Func<int, Task> apply, int step = 1)
@@ -463,26 +505,37 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             catch (IOException ex) { values = []; Notice.Text = ex.Message; }
             if (page == MonitorSection.Picture)
             {
-                void Group(string title, params string[] keys)
+                void Controls(params string[] keys)
                 {
-                    var controls = keys.Where(values.ContainsKey).ToArray();
-                    if (controls.Length == 0) return;
-                    Heading(title);
-                    foreach (var key in controls) Setting(PictureSettings.Picture.Single(f => f.Key == key), values[key]);
+                    foreach (var key in keys.Where(values.ContainsKey))
+                        Setting(PictureSettings.Picture.Single(f => f.Key == key), values[key]);
                 }
-                Group("画面与亮度", "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming");
-                Group("色彩", "picture_color_temperature", "picture_saturation", "picture_hue");
-                if (values.TryGetValue("picture_color_temperature", out var temperature) && temperature == PictureSettings.CustomTemperature)
+
+                InSection("画面与亮度", () => Controls(
+                    "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming"));
+
+                await InSectionAsync("色彩", async () =>
                 {
-                    var gains = await PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, Token);
-                    foreach (var field in PictureSettings.ColorGain)
-                        if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
-                }
-                Group("细节与运动", "picture_contrast", "picture_brightness", "picture_sharpness", "picture_dynamic_definition", "tv_picture_advance_video_mjc_effect");
-                if (values.ContainsKey("tv_picture_advance_video_mjc_effect"))
-                    ToolsList.Children.Add(Label("运动补偿只在电影、游戏等非标准模式生效，需关闭 FreeSync 与 320 Hz。"));
-                ToolsList.Children.Add(ActionButton("恢复当前模式默认值", ResetPictureAsync));
+                    Controls("picture_color_temperature", "picture_saturation", "picture_hue");
+                    if (values.TryGetValue("picture_color_temperature", out var temperature) &&
+                        temperature == PictureSettings.CustomTemperature)
+                    {
+                        var gains = await PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, Token);
+                        foreach (var field in PictureSettings.ColorGain)
+                            if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
+                    }
+                });
+
+                InSection("细节与运动", () =>
+                {
+                    Controls("picture_contrast", "picture_brightness", "picture_sharpness",
+                        "picture_dynamic_definition", "tv_picture_advance_video_mjc_effect");
+                    if (values.ContainsKey("tv_picture_advance_video_mjc_effect"))
+                        Add(Label("运动补偿只在电影、游戏等非标准模式生效，需关闭 FreeSync 与 320 Hz。"));
+                });
+
                 await FirmwareReadingsAsync();
+                Add(ActionButton("恢复当前模式默认值", ResetPictureAsync));
             }
             else
             {
@@ -492,7 +545,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
                     else if (field.AllowFirstSelection && watched.Contains(field.Key)) Setting(field, null);
                 }
-                ToolsList.Children.Add(Label("320 Hz 和 FreeSync 暂无已确认的直调接口。"));
+                Add(Label("320 Hz 和 FreeSync 暂无已确认的直调接口。"));
             }
         }
         else if (page == MonitorSection.Sources) await SourcesAsync();
@@ -558,9 +611,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         catch (Exception ex) when (ex is IOException or TimeoutException) { /* No confirmed HDR state, so no section. */ }
         if (reading is { InScene: true })
         {
-            Heading("HDR");
-            if (reading.Confirmed) Setting(PictureSettings.HdrTone, reading.Menu);
-            else ControlRow("HDR 色调映射", Label("当前固件没有返回可确认的 HDR 档位。"));
+            InSection("HDR", () =>
+            {
+                if (reading.Confirmed) Setting(PictureSettings.HdrTone, reading.Menu);
+                else ControlRow("HDR 色调映射", Label("当前固件没有返回可确认的 HDR 档位。"));
+            });
         }
 
         await PanelExtrasAsync();
@@ -576,10 +631,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             "settings", "get", "global", PictureSettings.Gamut.Key], Token))
             .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         if (stored.Length != 2) return;
-        if (int.TryParse(stored[0], out var response) && PictureSettings.Response.Accepts(response))
-            Setting(PictureSettings.Response, response);
-        if (int.TryParse(stored[1], out var gamut) && PictureSettings.Gamut.Accepts(gamut))
-            Setting(PictureSettings.Gamut, gamut);
+        bool hasResponse = int.TryParse(stored[0], out var response) && PictureSettings.Response.Accepts(response);
+        bool hasGamut = int.TryParse(stored[1], out var gamut) && PictureSettings.Gamut.Accepts(gamut);
+        if (!hasResponse && !hasGamut) return;
+        InSection("面板响应与色域", () =>
+        {
+            if (hasResponse) Setting(PictureSettings.Response, response);
+            if (hasGamut) Setting(PictureSettings.Gamut, gamut);
+        });
     }
 
     private static string ChoiceLabel(PictureControl field, int value) =>

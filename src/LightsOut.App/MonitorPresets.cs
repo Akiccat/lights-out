@@ -14,7 +14,7 @@ public sealed partial class MonitorPanel
     private const string Volume = "media_volume";
     private const string Temperature = "picture_color_temperature", Mode = "picture_mode";
     private static readonly (Area Area, string Title)[] PresetGroups =
-        [(Area.Picture, "画质"), (Area.Games, "游戏辅助"), (Area.Sound, "媒体音量")];
+        [(Area.Picture, "显示参数"), (Area.Games, "游戏辅助"), (Area.Sound, "媒体音量")];
     private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game, PictureSettings.HdrTone, PictureSettings.Response, PictureSettings.Gamut];
     private static readonly Dictionary<string, PictureControl> KnownFields = WirelessFields.ToDictionary(f => f.Key);
     private string? selectedPreset;
