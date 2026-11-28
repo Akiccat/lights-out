@@ -551,17 +551,16 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async Task FirmwareReadingsAsync()
     {
-        Heading("HDR");
-        try
+        // Tone mapping only exists inside an HDR picture mode; showing it in SDR invites
+        // changing a value that has no visible effect until the panel switches on its own.
+        HdrReading? reading = null;
+        try { reading = await MonitorHdr.ReadAsync(adb, Token); }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { /* No confirmed HDR state, so no section. */ }
+        if (reading is { InScene: true })
         {
-            var reading = await MonitorHdr.ReadAsync(adb, Token);
+            Heading("HDR");
             if (reading.Confirmed) Setting(PictureSettings.HdrTone, reading.Menu);
             else ControlRow("HDR 色调映射", Label("当前固件没有返回可确认的 HDR 档位。"));
-            if (!reading.InScene) ToolsList.Children.Add(Label("当前画面不是 HDR，切换后的档位会在进入 HDR 时生效。"));
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException)
-        {
-            ControlRow("HDR 色调映射", Label(ex.Message));
         }
 
         await PanelExtrasAsync();
