@@ -536,15 +536,24 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 void Controls(params string[] keys)
                 {
                     foreach (var key in keys.Where(values.ContainsKey))
-                        Setting(PictureSettings.Picture.Single(f => f.Key == key), values[key]);
+                    {
+                        var field = PictureSettings.Picture.Single(f => f.Key == key);
+                        // The firmware reports -1 for an item it has no value for yet; it still
+                        // gets a picker so the first selection can be made from here.
+                        if (field.Accepts(values[key])) Setting(field, values[key]);
+                        else if (values[key] < 0) Setting(field, null);
+                    }
                 }
 
                 InSection("画面与亮度", () => Controls(
-                    "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming"));
+                    "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming",
+                    "picture_contrast", "picture_brightness",
+                    "tv_picture_video_adaptive_luma_control", "tv_picture_video_local_contrast_control", "picture_gamma_mode"));
 
                 await InSectionAsync("色彩", async () =>
                 {
-                    Controls("picture_color_temperature", "picture_saturation", "picture_hue");
+                    Controls("picture_color_temperature", "tv_picture_video_color_space", "tv_picture_video_auto_color",
+                        "picture_saturation", "picture_hue");
                     if (values.TryGetValue("picture_color_temperature", out var temperature) &&
                         temperature == PictureSettings.CustomTemperature)
                     {
@@ -554,10 +563,13 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     }
                 });
 
-                InSection("细节与运动", () =>
+                InSection("清晰度与细节", () => Controls(
+                    "picture_sharpness", "picture_dynamic_definition", "tv_picture_video_precision_detail",
+                    "tv_picture_video_noise_reduction", "tv_picture_video_aisr", "tv_picture_video_de_counter"));
+
+                InSection("运动与响应", () =>
                 {
-                    Controls("picture_contrast", "picture_brightness", "picture_sharpness",
-                        "picture_dynamic_definition", "tv_picture_advance_video_mjc_effect");
+                    Controls("tv_picture_advance_video_mjc_effect", PictureSettings.Response.Key);
                     if (values.ContainsKey("tv_picture_advance_video_mjc_effect"))
                         Add(Label("运动补偿只在电影、游戏等非标准模式生效，需关闭 FreeSync 与 320 Hz。"));
                 });
@@ -645,28 +657,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 else ControlRow("HDR 色调映射", Label("当前固件没有返回可确认的 HDR 档位。"));
             });
         }
-
-        await PanelExtrasAsync();
-    }
-
-    /// <summary>
-    /// Response time and colour space have no settings listener on this firmware: the stored
-    /// value alone leaves the panel untouched, so both are written through the native key.
-    /// </summary>
-    private async Task PanelExtrasAsync()
-    {
-        var stored = (await adb.ShellAsync(["settings", "get", "global", PictureSettings.Response.Key, "&&",
-            "settings", "get", "global", PictureSettings.Gamut.Key], Token))
-            .Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (stored.Length != 2) return;
-        bool hasResponse = int.TryParse(stored[0], out var response) && PictureSettings.Response.Accepts(response);
-        bool hasGamut = int.TryParse(stored[1], out var gamut) && PictureSettings.Gamut.Accepts(gamut);
-        if (!hasResponse && !hasGamut) return;
-        InSection("面板响应与色域", () =>
-        {
-            if (hasResponse) Setting(PictureSettings.Response, response);
-            if (hasGamut) Setting(PictureSettings.Gamut, gamut);
-        });
     }
 
     private static string ChoiceLabel(PictureControl field, int value) =>

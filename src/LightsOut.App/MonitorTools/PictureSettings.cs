@@ -13,6 +13,14 @@ internal sealed record PictureControl(string Label, string Key, int Min, int Max
     /// <summary>Further stored keys the television keeps in step with this value.</summary>
     internal string[] Mirror { get; init; } = [];
 
+    /// <summary>
+    /// Some registers pack several values into one integer. Black correction shares the gamma
+    /// register: the low byte is the gamma mode, the next byte the correction level.
+    /// </summary>
+    internal int Shift { get; init; }
+
+    internal int Decode(int raw) => Shift == 0 ? raw : (raw >> Shift) & 0xFF;
+
     /// <summary>The ambient light switch takes effect through its observer, so it is not refreshed.</summary>
     internal bool Refresh { get; init; } = true;
 
@@ -32,9 +40,28 @@ internal static class PictureSettings
     // native key. Reading them back from the stored value would only compare it with itself.
     internal static readonly PictureControl Response = new("灰阶响应时间", "picture_response_time", 1, 3,
         [(1, "普通"), (2, "快速"), (3, "高速")]) { Native = "g_video__vid_od_response_time" };
-    internal static readonly PictureControl Gamut = new("色域", "tv_picture_advanced_video_color_space", 0, 7,
-        [(0, "自动"), (3, "sRGB"), (6, "DCI-P3"), (4, "AdobeRGB"), (5, "BT2020"), (7, "BT709")])
-    { Native = "g_video__vid_gamut_mapping_mode", Mirror = ["tv_picture_video_color_space"] };
+    // The television's own menu keeps this list in the order below; the stored value is the
+    // index into that order, not a sequential number. Value 6 therefore means BT.709.
+    internal static readonly PictureControl Gamut = new("色彩空间", "tv_picture_video_color_space", 0, 6,
+        [(0, "自动"), (1, "屏本体"), (2, "sRGB"), (3, "Adobe RGB"), (5, "DCI-P3"), (6, "BT.709"), (4, "BT.2020")])
+    { Mirror = ["tv_picture_advanced_video_color_space"] };
+    // The stored value is the packed gamma register, so only its second byte is shown here.
+    internal static readonly PictureControl BlackStretch = new("黑色校正", "picture_gamma_mode", 0, 3,
+        [(0, "关闭"), (1, "低"), (2, "中"), (3, "高")])
+    { Native = "g_video__vid_gamma_mode", Shift = 8 };
+    private static readonly PictureControl[] Enhancements =
+    [
+        // These are applied by the television's own settings listener, so storing the value is
+        // enough; each one maps to a MediaTek picture register on the other side.
+        new("动态对比度", "tv_picture_video_adaptive_luma_control", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
+        new("局部对比度", "tv_picture_video_local_contrast_control", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
+        BlackStretch,
+        new("颜色增强", "tv_picture_video_auto_color", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
+        new("精密细节", "tv_picture_video_precision_detail", 0, 1, [(0,"关闭"),(1,"开启")]),
+        new("降噪", "tv_picture_video_noise_reduction", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
+        new("AI 超分辨率", "tv_picture_video_aisr", 0, 1, [(0,"关闭"),(1,"开启")]),
+        new("去除轮廓", "tv_picture_video_de_counter", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")])
+    ];
     public static readonly PictureControl[] Picture =
     [
         new("画面模式", "picture_mode", 0, 0, [(14,"标准"), (10,"游戏"), (9,"电影")]),
@@ -50,7 +77,8 @@ internal static class PictureSettings
             { Native = "g_video__vid_insert_black" },
         new("黑色级别", "picture_brightness", 0, 100), new("对比度", "picture_contrast", 0, 100),
         new("饱和度", "picture_saturation", 0, 100), new("色调", "picture_hue", 0, 100),
-        new("锐度", "picture_sharpness", 0, 100)
+        new("锐度", "picture_sharpness", 0, 100),
+        .. Enhancements, Gamut, Response
     ];
     public static readonly PictureControl[] ColorGain =
     [
@@ -101,7 +129,7 @@ internal static class PictureSettings
         var lines = (await adb.ShellAsync(args.ToArray(), token)).Split('\n');
         if (lines.Length == fields.Length)
             for (int i = 0; i < fields.Length; i++)
-                if (int.TryParse(lines[i].Trim(), CultureInfo.InvariantCulture, out var value)) values[fields[i].Key] = value;
+                if (int.TryParse(lines[i].Trim(), CultureInfo.InvariantCulture, out var value)) values[fields[i].Key] = fields[i].Decode(value);
         return values;
     }
 
@@ -111,6 +139,7 @@ internal static class PictureSettings
         if (control.Key == HdrTone.Key) return await MonitorHdr.SetAsync(adb, value, token);
         if (MonitorLight.IsLightKey(control.Key)) return await MonitorLight.WriteAsync(adb, control, value, token);
         if (control.Key == Memc) return await WriteMemcAsync(adb, value, token);
+        if (control.Key == BlackStretch.Key) return await WriteBlackStretchAsync(adb, value, token);
         if (control.Key == Backlight) return await WriteBacklightAsync(adb, control, value, token);
         if (control.Native is { } native) return await WriteNativeAsync(adb, control, native, value, token);
         if (ColorGain.Any(field => field.Key == control.Key)) return await WriteColorGainsAsync(adb, control, value, token);
@@ -118,6 +147,18 @@ internal static class PictureSettings
             !(control.AllowFirstSelection && (await adb.ObservedSettingsAsync(token)).Contains(control.Key)))
             throw new IOException("当前固件没有返回这项设置，请从屏上菜单调节。");
         await adb.ShellAsync(["settings", "put", "global", control.Key, value.ToString(CultureInfo.InvariantCulture)], token);
+        // A few items are stored twice: the key the settings listener watches, and the one the
+        // television's own page reads back. Writing both keeps the two pages in agreement.
+        if (control.Mirror.Length > 0)
+        {
+            List<string> put = [];
+            foreach (var mirror in control.Mirror)
+            {
+                if (put.Count > 0) put.Add("&&");
+                put.AddRange(["settings", "put", "global", mirror, value.ToString(CultureInfo.InvariantCulture)]);
+            }
+            await adb.ShellAsync([.. put], token);
+        }
         var read = await ReadAsync(adb, [control], token);
         return read.TryGetValue(control.Key, out var actual) ? actual : throw new IOException("命令已发送，设备未返回设置值。");
     }
@@ -145,6 +186,27 @@ internal static class PictureSettings
         await adb.ShellAsync([.. put], token);
         if (control.Refresh) await RefreshPictureAsync(adb, token);
         return applied;
+    }
+
+    /// <summary>
+    /// Black correction shares the gamma register with the gamma mode: the level sits in the
+    /// second byte and the mode in the lowest one, so the current mode is carried over.
+    /// </summary>
+    private static async Task<int> WriteBlackStretchAsync(MonitorAdb adb, int value, CancellationToken token)
+    {
+        var stored = await adb.ShellAsync(["settings", "get", "global", BlackStretch.Key], token);
+        int.TryParse(stored.Trim(), CultureInfo.InvariantCulture, out var raw);
+        int packed = (raw & ~(0xFF << BlackStretch.Shift)) | ((value & 0xFF) << BlackStretch.Shift);
+        var result = await MonitorTool.RunAsync(adb, "PictureTool",
+            ["set", BlackStretch.Native!, packed.ToString(CultureInfo.InvariantCulture)], token);
+        if (result.TryGetValue("error", out var error)) throw new IOException("电视没有接受黑色校正：" + error);
+        int applied = MonitorTool.Value(result, "applied");
+        int status = MonitorTool.Value(result, "status");
+        if (applied >= 0 && applied != packed) throw new IOException($"电视把黑色校正改成了 {BlackStretch.Decode(applied)}。");
+        if (applied < 0 && status != 0) throw new IOException("电视没有接受黑色校正。");
+        await adb.ShellAsync(["settings", "put", "global", BlackStretch.Key, packed.ToString(CultureInfo.InvariantCulture)], token);
+        await RefreshPictureAsync(adb, token);
+        return value;
     }
 
     /// <summary>

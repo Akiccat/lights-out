@@ -15,7 +15,7 @@ public sealed partial class MonitorPanel
     private const string Temperature = "picture_color_temperature", Mode = "picture_mode";
     private static readonly (Area Area, string Title)[] PresetGroups =
         [(Area.Picture, "显示参数"), (Area.Games, "游戏辅助"), (Area.Sound, "媒体音量")];
-    private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game, PictureSettings.HdrTone, PictureSettings.Response, PictureSettings.Gamut];
+    private static readonly PictureControl[] WirelessFields = [.. PictureSettings.Picture, .. PictureSettings.ColorGain, .. PictureSettings.Game, PictureSettings.HdrTone];
     private static readonly Dictionary<string, PictureControl> KnownFields = WirelessFields.ToDictionary(f => f.Key);
     private string? selectedPreset;
 
@@ -47,7 +47,7 @@ public sealed partial class MonitorPanel
         if (!Connected) return result;
 
         var fields = new List<PictureControl>();
-        if (areas.HasFlag(Area.Picture)) { fields.AddRange(PictureSettings.Picture); fields.AddRange(PictureSettings.ColorGain); fields.Add(PictureSettings.HdrTone); fields.Add(PictureSettings.Response); fields.Add(PictureSettings.Gamut); }
+        if (areas.HasFlag(Area.Picture)) { fields.AddRange(PictureSettings.Picture); fields.AddRange(PictureSettings.ColorGain); fields.Add(PictureSettings.HdrTone); }
         if (areas.HasFlag(Area.Games)) fields.AddRange(PictureSettings.Game);
         var raw = await PictureSettings.ReadAsync(adb, fields.ToArray(), Token);
         foreach (var field in fields)
