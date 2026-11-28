@@ -548,12 +548,13 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 InSection("画面与亮度", () => Controls(
                     "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming",
                     "picture_contrast", "picture_brightness",
-                    "tv_picture_video_adaptive_luma_control", "tv_picture_video_local_contrast_control", "picture_gamma_mode"));
+                    "tv_picture_video_adaptive_luma_control", "tv_picture_video_local_contrast_control",
+                    "picture_black_stretch", "picture_gamma_mode", "picture_gamma"));
 
                 await InSectionAsync("色彩", async () =>
                 {
                     Controls("picture_color_temperature", "tv_picture_video_color_space", "tv_picture_video_auto_color",
-                        "picture_saturation", "picture_hue");
+                        "tv_picture_video_blue_stretch", "picture_saturation", "picture_hue");
                     if (values.TryGetValue("picture_color_temperature", out var temperature) &&
                         temperature == PictureSettings.CustomTemperature)
                     {
@@ -562,6 +563,16 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                             if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
                     }
                 });
+
+                await InSectionAsync("色彩管理 · 逐色", async () =>
+                {
+                    var tune = await PictureSettings.ReadAsync(adb,
+                        [PictureSettings.ColorTune, .. PictureSettings.ColorTuneFields], Token);
+                    if (tune.TryGetValue(PictureSettings.ColorTune.Key, out var enabled))
+                        Setting(PictureSettings.ColorTune, enabled);
+                    foreach (var field in PictureSettings.ColorTuneFields)
+                        if (tune.TryGetValue(field.Key, out var level)) Setting(field, level);
+                }, expanded: false);
 
                 InSection("清晰度与细节", () => Controls(
                     "picture_sharpness", "picture_dynamic_definition", "tv_picture_video_precision_detail",
