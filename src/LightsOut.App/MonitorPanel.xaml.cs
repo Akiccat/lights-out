@@ -362,24 +362,52 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private StackPanel SectionContent(string title, bool expanded)
     {
         var content = new StackPanel { Spacing = 4 };
-        var expander = new Expander
+        var body = new Border
         {
-            Header = new TextBlock { Text = title, FontSize = 15, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold },
-            Content = content,
-            IsExpanded = expanded,
+            Child = content,
+            BorderThickness = new Thickness(2, 0, 0, 0),
+            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 228, 219, 198)),
+            Padding = new Thickness(12, 3, 0, 6),
+            Margin = new Thickness(7, 0, 0, 0),
+            Visibility = expanded ? Visibility.Visible : Visibility.Collapsed
+        };
+        var chevron = new FontIcon
+        {
+            Glyph = expanded ? "\uE70E" : "\uE70D",
+            FontSize = 11,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var headerGrid = new Grid { ColumnSpacing = 8 };
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition());
+        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        headerGrid.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        Grid.SetColumn(chevron, 1);
+        headerGrid.Children.Add(chevron);
+        var header = new Button
+        {
+            Content = headerGrid,
+            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 245, 237, 216)),
+            BorderThickness = new Thickness(0),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 7, 12, 7),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
-        ToolsList.Children.Add(new Border
+        AutomationProperties.SetName(header, title + " 分组");
+        header.Click += (_, _) =>
         {
-            Child = expander,
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 253, 246)),
-            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 231, 223, 202)),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(12, 2, 12, 7),
-            Margin = new Thickness(0, 2, 0, 4)
-        });
+            bool open = body.Visibility == Visibility.Visible;
+            body.Visibility = open ? Visibility.Collapsed : Visibility.Visible;
+            chevron.Glyph = open ? "\uE70D" : "\uE70E";
+        };
+        var section = new StackPanel { Spacing = 4, Margin = new Thickness(0, 0, 0, 6) };
+        section.Children.Add(header);
+        section.Children.Add(body);
+        ToolsList.Children.Add(section);
         return content;
     }
 
