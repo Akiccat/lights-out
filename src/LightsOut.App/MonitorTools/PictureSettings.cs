@@ -90,7 +90,7 @@ internal static class PictureSettings
     [
         new("画面模式", "picture_mode", 0, 0, [(14,"标准"), (10,"游戏"), (9,"电影")]),
         new("背光", "picture_backlight", 1, 100, RequireObserver: true) { Native = BacklightJni },
-        new("环境光感应", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true)
+        new("自动调整亮度", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true)
             { Native = "g_video__light_sensor_switch", NativeUpdate = 1, Refresh = false },
         new("精密控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true)
             { Native = "g_video__vid_local_dimming", Mirror = ["picture_local_dimming"] },
@@ -112,13 +112,13 @@ internal static class PictureSettings
     ];
     public static readonly PictureControl[] Game =
     [
-        new("准星", "front_sight_index", 0, 0, [(0,"关闭"),(1,"样式 1"),(2,"样式 2"),(3,"样式 3"),(4,"样式 4"),(5,"样式 5")], AllowFirstSelection: true),
-        new("动态准星", "mt_game_dynamic_ft", 0, 0, [(0,"关闭"),(1,"开启")], AllowFirstSelection: true),
-        new("狙击镜", "mt_game_scope", 0, 0, [(0,"关闭"),(1,"1.1×"),(3,"1.3×"),(5,"1.5×"),(7,"1.7×"),(10,"2.0×")], AllowFirstSelection: true),
-        new("夜视", "mt_game_scope_night", 0, 0, [(0,"关闭"),(1,"开启")], AllowFirstSelection: true),
-        new("帧率计数器", "monitor_menu_fps_counter", 0, 0, [(0,"关闭"),(1,"刷新率"),(2,"柱状图")]),
-        new("秒表", "monitor_menu_stopwatch", 0, 0, [(0,"关闭"),(1,"开启")]),
-        new("定时器", "monitor_menu_timer", 0, 0, [(0,"关闭"),(60,"1 分钟"),(300,"5 分钟"),(1800,"30 分钟"),(3600,"60 分钟")])
+        new("准星", "front_sight_index", 0, 0, [(0,"关"),(1,"1"),(2,"2"),(3,"3"),(4,"4"),(5,"5")], AllowFirstSelection: true),
+        new("动态准星", "mt_game_dynamic_ft", 0, 0, [(0,"关"),(1,"开")], AllowFirstSelection: true),
+        new("狙击镜", "mt_game_scope", 0, 0, [(0,"关"),(1,"1.1x"),(3,"1.3x"),(5,"1.5x"),(7,"1.7x"),(10,"2.0x")], AllowFirstSelection: true),
+        new("狙击镜夜视", "mt_game_scope_night", 0, 0, [(0,"关"),(1,"开")], AllowFirstSelection: true),
+        new("FPS计数器", "monitor_menu_fps_counter", 0, 0, [(0,"关"),(1,"刷新率"),(2,"柱状图")]),
+        new("秒表", "monitor_menu_stopwatch", 0, 0, [(0,"关"),(1,"开")]),
+        new("定时器", "monitor_menu_timer", 0, 0, [(0,"关"),(60,"1分钟"),(300,"5分钟"),(1800,"30分钟"),(3600,"60分钟")])
     ];
 
     // Game scenes write motion compensation to a different register than the film and standard ones.

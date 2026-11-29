@@ -596,7 +596,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
                     else if (field.AllowFirstSelection && watched.Contains(field.Key)) Setting(field, null);
                 }
-                Add(Label("320 Hz 和 FreeSync 暂无已确认的直调接口。"));
+                Add(Label("320 Hz 与 FreeSync 不在设置里，上游是通过切换 HDMI EDID 版本实现的，这边还没接。"));
             }
         }
         else if (page == MonitorSection.Sources) await SourcesAsync();
