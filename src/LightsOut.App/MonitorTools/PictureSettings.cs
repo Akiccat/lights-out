@@ -40,11 +40,10 @@ internal static class PictureSettings
     // native key. Reading them back from the stored value would only compare it with itself.
     internal static readonly PictureControl Response = new("灰阶响应时间", "picture_response_time", 1, 3,
         [(1, "普通"), (2, "快速"), (3, "高速")]) { Native = "g_video__vid_od_response_time" };
-    // The menu lists 自动/屏本体/sRGB/Adobe/DCI-P3/BT.709/BT.2020 but keeps the values
-    // {0,1,2,3,5,6,4} for them and converts each again on the way to the register, so the stored
-    // numbering ends up as DCI-P3 at 6, BT.2020 at 5 and BT.709 at 7.
+    // Values come from the monitor's own menu, as listed by the upstream toolbox: 自动 0, sRGB 3,
+    // AdobeRGB 4, DCI-P3 6, BT709 7, BT2020 5. The menu has no "屏本体" entry, so neither do we.
     internal static readonly PictureControl Gamut = new("色彩空间", "tv_picture_video_color_space", 0, 7,
-        [(0, "自动"), (1, "屏本体"), (3, "sRGB"), (4, "Adobe RGB"), (6, "DCI-P3"), (7, "BT.709"), (5, "BT.2020")])
+        [(0, "自动"), (3, "sRGB"), (4, "AdobeRGB"), (6, "DCI-P3"), (7, "BT709"), (5, "BT2020")])
     { Mirror = ["tv_picture_advanced_video_color_space"] };
     // Black correction has no settings listener; the television writes this register next to
     // the stored key, so the key alone would sit there without moving the panel.
@@ -75,27 +74,27 @@ internal static class PictureSettings
     [
         // These are applied by the television's own settings listener, so storing the value is
         // enough; each one maps to a MediaTek picture register on the other side.
-        new("动态对比度", "tv_picture_video_adaptive_luma_control", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
+        // 对比度增强 in the menu; the panel calls it adaptive luma and maps it to g_video__vid_luma.
+        new("对比度增强", "tv_picture_video_adaptive_luma_control", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
         new("局部对比度", "tv_picture_video_local_contrast_control", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
         BlackStretch,
         DarkEnhance,
         Gamma,
         new("颜色增强", "tv_picture_video_auto_color", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")]),
         BlueStretch,
-        new("精密细节", "tv_picture_video_precision_detail", 0, 1, [(0,"关闭"),(1,"开启")]),
-        // The menu names these 强/中/弱/关闭 rather than low and high.
-        new("降噪", "tv_picture_video_noise_reduction", 0, 3, [(0,"关闭"),(1,"弱"),(2,"中"),(3,"强")]),
+        // The menu calls this 动态降噪; the stored order runs 关闭/弱/中/强.
+        new("动态降噪", "tv_picture_video_noise_reduction", 0, 3, [(0,"关闭"),(1,"弱"),(2,"中"),(3,"强")]),
         new("超分辨率增强", "tv_picture_video_aisr", 0, 1, [(0,"关闭"),(1,"开启")])
     ];
     public static readonly PictureControl[] Picture =
     [
         new("画面模式", "picture_mode", 0, 0, [(14,"标准"), (10,"游戏"), (9,"电影")]),
-        new("背光", "picture_backlight", 0, 100, RequireObserver: true) { Native = BacklightJni },
+        new("背光", "picture_backlight", 1, 100, RequireObserver: true) { Native = BacklightJni },
         new("环境光感应", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true)
             { Native = "g_video__light_sensor_switch", NativeUpdate = 1, Refresh = false },
-        new("分区控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true)
+        new("精密控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true)
             { Native = "g_video__vid_local_dimming", Mirror = ["picture_local_dimming"] },
-        new("色温", "picture_color_temperature", 0, 6, [(2,"标准"),(1,"冷"),(3,"暖"),(6,"原色"),(CustomTemperature,"自定义")], true)
+        new("色温", "picture_color_temperature", 0, 6, [(2,"标准"),(1,"冷色"),(3,"暖色"),(6,"原色"),(CustomTemperature,"自定义")], true)
             { Native = "g_video__clr_temp" },
         new("运动补偿", Memc, 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
         new("动态清晰度", "picture_dynamic_definition", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")])
