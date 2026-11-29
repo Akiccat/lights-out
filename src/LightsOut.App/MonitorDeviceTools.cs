@@ -11,7 +11,7 @@ namespace LightsOut.App;
 public sealed partial class MonitorPanel
 {
     private string? deviceKey;
-    private static readonly (int Id, string Label)[] Sources = [(23,"HDMI 1"),(24,"HDMI 2"),(29,"DisplayPort"),(30,"USB-C")];
+    private static readonly (int Id, string Label)[] Sources = [(23,"HDMI 1"),(24,"HDMI 2"),(29,"DP"),(30,"USBC")];
 
     private async Task<string> DeviceFileAsync(string name)
     {

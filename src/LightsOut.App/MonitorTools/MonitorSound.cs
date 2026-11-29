@@ -8,7 +8,7 @@ internal sealed record SoundOutput(int Device, int ForceUse, bool HdmiSystemAudi
 /// </summary>
 internal static class MonitorSound
 {
-    internal static readonly (int Id, string Label)[] Outputs = [(0, "本机扬声器"), (8, "HDMI eARC"), (5, "耳机孔")];
+    internal static readonly (int Id, string Label)[] Outputs = [(0, "本机扬声器"), (8, "HDMI(eARC)"), (5, "耳机孔")];
 
     internal static string Label(int device) => Outputs.FirstOrDefault(o => o.Id == device || (device == 3 && o.Id == 8)).Label ?? $"档位 {device}";
 

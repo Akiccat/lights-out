@@ -16,7 +16,7 @@ internal static class MonitorLight
     internal const string TemperatureKey = "atmosphere_light_color_temp";
     internal const string ColorKey = "atmosphere_light_color_value";
 
-    internal static readonly PictureControl Mode = new("灯效模式", ModeKey, 0, 0,
+    internal static readonly PictureControl Mode = new("炫彩灯模式", ModeKey, 0, 0,
         [(0, "照明"), (1, "屏幕同色"), (2, "纯色"), (3, "七彩梦境（循环）"), (4, "关闭")], AllowFirstSelection: true);
     // The television stores brightness as 0-14 and shows it as 1-15.
     internal static readonly PictureControl Illumination = new("亮度挡位", IlluminationKey, 1, 15);
