@@ -40,10 +40,10 @@ internal static class PictureSettings
     // native key. Reading them back from the stored value would only compare it with itself.
     internal static readonly PictureControl Response = new("灰阶响应时间", "picture_response_time", 1, 3,
         [(1, "普通"), (2, "快速"), (3, "高速")]) { Native = "g_video__vid_od_response_time" };
-    // The panel keeps the MediaTek numbering, whose order is not the menu order: the settings
-    // page maps 自动/屏本体/sRGB/Adobe/DCI-P3/BT.709/BT.2020 onto 0/1/3/4/6/7/5.
+    // The stored value is MediaTek's numbering, not the menu index: the television maps its
+    // seven entries through convertColorSpaceToMtk, where 5 means DCI-P3, 6 BT.709 and 7 BT.2020.
     internal static readonly PictureControl Gamut = new("色彩空间", "tv_picture_video_color_space", 0, 7,
-        [(0, "自动"), (1, "屏本体"), (3, "sRGB"), (4, "Adobe RGB"), (6, "DCI-P3"), (7, "BT.709"), (5, "BT.2020")])
+        [(0, "自动"), (1, "屏本体"), (3, "sRGB"), (4, "Adobe RGB"), (5, "DCI-P3"), (6, "BT.709"), (7, "BT.2020")])
     { Mirror = ["tv_picture_advanced_video_color_space"] };
     // Black correction has no settings listener; the television writes this register next to
     // the stored key, so the key alone would sit there without moving the panel.
