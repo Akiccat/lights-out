@@ -28,11 +28,13 @@
     <ProjectReference Include="..\LightsOut.Windows\LightsOut.Windows.csproj" />
   </ItemGroup>
   <Target Name="BuildMonitorCompanion" BeforeTargets="PrepareForBuild"
+          Condition="'$(SkipCompanionBuild)' != 'true'"
           Inputs="@(MonitorJava);$(MSBuildProjectDirectory)\..\LightsOut.Monitor\AndroidManifest.xml;$(MSBuildProjectDirectory)\..\..\scripts\build-monitor.ps1"
           Outputs="$(MSBuildProjectDirectory)\..\..\artifacts\monitor\LightsOut.Monitor.apk">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\build-monitor.ps1&quot;" />
   </Target>
   <Target Name="BuildPanelTool" BeforeTargets="PrepareForBuild"
+          Condition="'$(SkipCompanionBuild)' != 'true'"
           Inputs="@(PanelToolJava);$(MSBuildProjectDirectory)\..\..\scripts\build-paneltool.ps1"
           Outputs="$(MSBuildProjectDirectory)\..\..\artifacts\monitor\PanelTool.jar">
     <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildProjectDirectory)\..\..\scripts\build-paneltool.ps1&quot;" />

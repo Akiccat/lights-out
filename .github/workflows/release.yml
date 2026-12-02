@@ -1,0 +1,96 @@
+name: Build and release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      DOTNET_NOLOGO: 1
+      DOTNET_CLI_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Read version
+        id: version
+        shell: pwsh
+        run: |
+          [xml]$props = Get-Content -LiteralPath 'Directory.Build.props'
+          $value = $props.Project.PropertyGroup.Version
+          "value=$value" >> $env:GITHUB_OUTPUT
+          Write-Host "version = $value"
+
+      # 电视端组件（apk / jar）随源码提交，这里跳过 JDK 与 Android SDK 的构建
+      - name: Publish
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          dotnet publish src/LightsOut.App/LightsOut.App.csproj -c Release -p:Platform=x64 -p:SkipCompanionBuild=true --nologo -o (Join-Path $stage 'app')
+          if ($LASTEXITCODE) { throw 'LightsOut.App publish failed' }
+          dotnet publish src/LightsOut.Host/LightsOut.Host.csproj -c Release -p:Platform=x64 --nologo -o (Join-Path $stage 'app')
+          if ($LASTEXITCODE) { throw 'LightsOut.Host publish failed' }
+
+      - name: Assemble portable folder
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:winexe /platform:x64 /optimize+ /reference:System.Windows.Forms.dll `
+            /win32manifest:scripts\launcher.manifest /win32icon:assets\LightsOut.ico `
+            "/out:$stage\LightsOut.exe" scripts\PortableLauncher.cs
+          if ($LASTEXITCODE) { throw 'Launcher compilation failed' }
+          [IO.File]::WriteAllText((Join-Path $stage 'LightsOut.portable'), '${{ steps.version.outputs.value }}')
+          Copy-Item -LiteralPath 'docs\portable.md' -Destination (Join-Path $stage '使用说明.md')
+
+      - name: Verify contents
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          $required = @(
+            'LightsOut.exe', 'LightsOut.portable', 'app\LightsOut.App.exe',
+            'app\Assets\LightsOut.Monitor.apk', 'app\Assets\PanelTool.jar',
+            'app\Assets\Eclipse.png', 'app\Assets\CrtChassis.png', 'app\Assets\CrtPhosphor.png',
+            'app\Assets\LightsOut.ico', 'app\size-presets.json', 'app\Microsoft.ui.xaml.dll',
+            'app\resources.pri', 'app\App.xbf', 'app\MainWindow.xbf', 'app\MonitorPanel.xbf',
+            'app\coreclr.dll', 'app\LightsOut.Host.exe', 'app\LightsOut.Host.deps.json',
+            'app\LightsOut.App.deps.json'
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path -LiteralPath (Join-Path $stage $item) -PathType Leaf)) { throw "Missing release component: $item" }
+          }
+
+      - name: Zip
+        id: zip
+        shell: pwsh
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP 'stage'
+          $name = "LightsOut-${{ steps.version.outputs.value }}-win-x64"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $archive = Join-Path 'dist' "$name.zip"
+          Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $archive -CompressionLevel Optimal
+          "path=$archive" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LightsOut-${{ steps.version.outputs.value }}-win-x64
+          path: ${{ steps.zip.outputs.path }}
+          if-no-files-found: error
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.zip.outputs.path }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true

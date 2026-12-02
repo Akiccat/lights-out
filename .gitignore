@@ -1,7 +1,10 @@
 # Build products
 **/bin/
 **/obj/
-artifacts/
+artifacts/*
+# 电视端组件是发布包必需的两个成品，体积很小，跟着源码走，CI 才能不装 JDK/Android SDK
+!artifacts/monitor/
+!artifacts/monitor/**
 dist/
 
 # Private build tools and package caches
