@@ -117,6 +117,39 @@ internal static class MonitorTool
         throw new IOException("电视没有返回完整结果。");
     }
 
+    /// <summary>
+    /// Checks whether the panel tool already sits in the television's cache directory. Reading
+    /// that directory needs the system identity, so the probe runs through TvService as well.
+    /// </summary>
+    internal static async Task<bool?> DeployedAsync(MonitorAdb adb, CancellationToken token)
+    {
+        if (adb.Device is null) return null;
+        string probe = RemoteDirectory + "/deploy.txt";
+        try
+        {
+            await adb.ShellAsync(["mkdir", "-p", RemoteDirectory], token);
+            await adb.ShellAsync(["rm", "-f", probe], token);
+            // 重定向必须贴在路径后面；带 2>&1 会被 TvService 的字符串解析吞掉，导致探测永远为空。
+            await adb.ShellAsync([TvService(["ls", CacheJar + ">" + probe])], token);
+            await Task.Delay(900, token);
+            var text = (await adb.ShellAsync(["cat", probe], token)).Trim();
+            return text.Contains(LocalName, StringComparison.Ordinal);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { return null; }
+    }
+
+    /// <summary>
+    /// Pushes the panel tool again and drops the resident helper, so the next operation starts
+    /// from the freshly deployed file. A factory reset wipes the cache directory, which is the
+    /// main reason this needs to be doable by hand.
+    /// </summary>
+    internal static async Task RedeployAsync(MonitorAdb adb, CancellationToken token)
+    {
+        await StopResidentAsync(adb, token);
+        adb.PanelToolDeployed = false;
+        await EnsureAsync(adb, token);
+    }
+
     /// <summary>Stops the resident tool, so nothing keeps running on the television after a session.</summary>
     internal static async Task StopResidentAsync(MonitorAdb adb, CancellationToken token)
     {

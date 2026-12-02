@@ -41,6 +41,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private readonly Action<bool> updateMenus;
     private bool ready;
     private StackPanel? sectionHost;
+    // 电视遥控器改画面模式时我们这边收不到通知，靠这个轻量轮询把下拉对齐；只读 picture_mode。
+    private readonly DispatcherTimer modeSync = new() { Interval = TimeSpan.FromSeconds(3) };
+    private ComboBox? pictureModeBox;
+    private int? pictureModeShown;
+    private bool? hdrShown;
 
     internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation, Action<bool> updateMenus)
     {
@@ -51,6 +56,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         this.updateMenus = updateMenus;
         InitializeComponent();
         InitializeConnectionMonitoring();
+        modeSync.Tick += ModeSync_Tick;
+        modeSync.Start();
         if (File.Exists(MonitorAdb.AddressFile))
         {
             try
@@ -202,7 +209,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private async void Install_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
     {
-        Notice.Text = "正在下载并校验 Google 连接组件…";
+        Notice.Text = "正在启用连接组件…";
         await MonitorAdb.InstallAsync(Token);
         UpdateConnectionForm(); Notice.Text = "无线调试工具已就绪，点「查找显示器」开始。";
     });
@@ -228,6 +235,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         deviceKey = null;
         selectedPreset = null;
+        freeSyncMemory = null;
         StopConnectionMonitoring();
         await DisconnectAdbAsync();
         wirelessModel = null;
@@ -328,6 +336,29 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         adb.InvalidateCapabilities();
         await RenderAsync();
     });
+
+    /// <summary>
+    /// 画面模式可能被遥控器改动，D-pad 那条路不会通知电脑端，所以显示页开着时每 3 秒读一次
+    /// picture_mode。固件给每个档位（含预制场景）各存一套背光、对比度、色彩参数，档位一变
+    /// 这一页的数值就全失效了，必须整页重读，不能只挪下拉的选中项。
+    /// </summary>
+    private async void ModeSync_Tick(object? sender, object e)
+    {
+        if (disposed || !Connected || working || CurrentSection != MonitorSection.Picture || pictureModeBox is null) return;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        try
+        {
+            // HDR 开关一变，模式列表和 HDR 区块都要跟着换，整页重绘最省事。
+            var hdr = WindowsHdrState.TryRead();
+            if (hdr != hdrShown) { hdrShown = hdr; await RenderAsync(); return; }
+            var text = (await adb.ShellAsync(["settings", "get", "global", "picture_mode"], cancellation.Token)).Trim();
+            if (!int.TryParse(text, System.Globalization.NumberStyles.Integer,
+                    System.Globalization.CultureInfo.InvariantCulture, out var mode)) return;
+            if (pictureModeShown == mode) return;
+            await RenderAsync();
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException) { }
+    }
 
     private void ControlRow(string title, FrameworkElement control)
     {
@@ -500,6 +531,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         if (Token.IsCancellationRequested) return;
         ToolsList.Children.Clear();
+        pictureModeBox = null;
+        pictureModeShown = null;
         var page = CurrentSection;
         bool connection = page == MonitorSection.Connection;
         Network.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
@@ -527,6 +560,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
         else if (page is MonitorSection.Picture or MonitorSection.Games)
         {
+            if (page == MonitorSection.Picture) hdrShown = WindowsHdrState.TryRead();
             var fields = page == MonitorSection.Picture ? PictureSettings.Picture : PictureSettings.Game;
             Dictionary<string,int> values;
             try { values = await PictureSettings.ReadAsync(adb, fields, Token); }
@@ -539,22 +573,31 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     {
                         var field = PictureSettings.Picture.Single(f => f.Key == key);
                         // The firmware reports -1 for an item it has no value for yet; it still
-                        // gets a picker so the first selection can be made from here.
-                        if (field.Accepts(values[key])) Setting(field, values[key]);
+                        // gets a picker so the first selection can be made from here. A picture
+                        // mode the manufacturer did not name (FreeSync switches to one) is shown
+                        // as the firmware value instead of vanishing from the page.
+                        if (field.Accepts(values[key]) || (field.Key == "picture_mode" && values[key] is >= 0 and <= 255))
+                            Setting(field, values[key]);
                         else if (values[key] < 0) Setting(field, null);
                     }
                 }
 
-                InSection("画面与亮度", () => Controls(
-                    "picture_mode", "picture_backlight", "tv_picture_light_sensor", "tv_picture_video_local_dimming",
-                    "picture_contrast", "picture_brightness",
-                    "tv_picture_video_adaptive_luma_control", "tv_picture_video_local_contrast_control",
-                    "picture_black_stretch", "picture_gamma_mode", "picture_gamma"));
+                InSection("画面与亮度", () =>
+                {
+                    Controls(
+                        "picture_mode", "picture_backlight", "tv_picture_light_sensor",
+                        "picture_brightness", "picture_contrast", "picture_sharpness",
+                        "tv_picture_video_local_dimming");
+                    // 只有 Windows 真在输出 HDR 时才提示；本机 18 号在 SDR 下同样是「标准」，不能拿编号判断。
+                    if (WindowsHdrState.TryRead() == true)
+                        Add(Label("当前是 HDR 信号：下拉里是 HDR 标准 / HDR 游戏 / HDR 电影（18 / 16 / 17）；"
+                            + "关掉 HDR 后会换回标准 / 游戏 / 电影。"));
+                });
 
                 await InSectionAsync("色彩", async () =>
                 {
-                    Controls("picture_color_temperature", "tv_picture_video_color_space", "tv_picture_video_auto_color",
-                        "tv_picture_video_blue_stretch", "picture_saturation", "picture_hue");
+                    Controls("picture_color_temperature", "tv_picture_video_color_space",
+                        "picture_saturation", "picture_hue");
                     if (values.TryGetValue("picture_color_temperature", out var temperature) &&
                         temperature == PictureSettings.CustomTemperature)
                     {
@@ -564,25 +607,43 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     }
                 });
 
-                await InSectionAsync("色彩管理 · 逐色", async () =>
+                await InSectionAsync("运动与响应", async () =>
                 {
-                    var tune = await PictureSettings.ReadAsync(adb,
-                        [PictureSettings.ColorTune, .. PictureSettings.ColorTuneFields], Token);
-                    if (tune.TryGetValue(PictureSettings.ColorTune.Key, out var enabled))
-                        Setting(PictureSettings.ColorTune, enabled);
-                    foreach (var field in PictureSettings.ColorTuneFields)
-                        if (tune.TryGetValue(field.Key, out var level)) Setting(field, level);
-                }, expanded: false);
-
-                InSection("清晰度与细节", () => Controls(
-                    "picture_sharpness", "picture_dynamic_definition", "tv_picture_video_precision_detail",
-                    "tv_picture_video_noise_reduction", "tv_picture_video_aisr"));
-
-                InSection("运动与响应", () =>
-                {
-                    Controls("tv_picture_advance_video_mjc_effect", PictureSettings.Response.Key);
+                    Controls("picture_dynamic_definition", PictureSettings.Response.Key);
+                    // 上游 core.py 的禁用清单：当前模式不生效时这一项直接不摆，只留一句说明。
+                    bool memcSupported = true;
+                    int memcMode = 0;
+                    if (values.TryGetValue("picture_mode", out var modeValue))
+                    {
+                        memcMode = modeValue;
+                        memcSupported = PictureSettings.SupportsMemc(modeValue);
+                    }
+                    if (memcSupported)
+                    {
+                        Controls("tv_picture_advance_video_mjc_effect");
+                        // 上游 pages.py 的原话。
+                        Add(Label("运动补偿：仅支持电影/游戏等非标准模式；需关闭 FreeSync、320Hz/DLG 且输入信号 ≤ 120Hz 时生效。"));
+                    }
+                    else
+                    {
+                        Add(Label($"当前画面模式（{ModeLabel(memcMode)}）不支持运动补偿，该项已隐藏。"));
+                    }
+                    Controls(PictureSettings.Mode320.Key, PictureSettings.FreeSync.Key);
+                    var memory = await FreeSyncMemoryAsync();
+                    var toggle = new CheckBox
+                    {
+                        Content = "FreeSync 模式记忆：打开前记住画面模式，关闭后自动切回",
+                        IsChecked = memory.Enabled,
+                        Margin = new Thickness(0, 4, 0, 2)
+                    };
+                    toggle.Click += async (_, _) =>
+                        await WorkAsync(() => SetFreeSyncMemoryAsync(toggle.IsChecked == true));
+                    Add(toggle);
+                    if (values.ContainsKey(PictureSettings.Mode320.Key))
+                        Add(Label("320Hz 与 FreeSync 通过改写 EDID 切换，屏幕会短暂黑屏后自行恢复。"
+                            + (memory.Enabled ? "" : "开启 FreeSync 会把画面模式切到游戏，关闭后需要自己选回原来的模式。")));
                     if (values.ContainsKey("tv_picture_advance_video_mjc_effect"))
-                        Add(Label("运动补偿只在电影、游戏等非标准模式生效，需关闭 FreeSync 与 320 Hz。"));
+                        Add(Label("运动补偿只在电影、游戏等非标准模式生效，且需要关闭 FreeSync 与 320Hz。"));
                 });
 
                 await FirmwareReadingsAsync();
@@ -596,7 +657,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
                     else if (field.AllowFirstSelection && watched.Contains(field.Key)) Setting(field, null);
                 }
-                Add(Label("320 Hz 与 FreeSync 不在设置里，上游是通过切换 HDMI EDID 版本实现的，这边还没接。"));
             }
         }
         else if (page == MonitorSection.Sources) await SourcesAsync();
@@ -653,6 +713,51 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         await RenderAsync();
     }
 
+    private FreeSyncMemory? freeSyncMemory;
+
+    /// <summary>
+    /// FreeSync 打开后电视会把自己锁在游戏模式，关闭时不会自己退回去。记忆存在本地、
+    /// 每台显示器一份：打开前记下当时的画面模式，关闭后把它写回去。
+    /// </summary>
+    private async Task<FreeSyncMemory> FreeSyncMemoryAsync()
+    {
+        if (freeSyncMemory != null) return freeSyncMemory;
+        try
+        {
+            var path = await DeviceFileAsync("freesync-memory");
+            freeSyncMemory = File.Exists(path) ? JsonFiles.Read<FreeSyncMemory>(path) : new FreeSyncMemory();
+        }
+        catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
+        {
+            freeSyncMemory = new FreeSyncMemory();
+        }
+        return freeSyncMemory;
+    }
+
+    private async Task SaveFreeSyncMemoryAsync(FreeSyncMemory memory)
+    {
+        freeSyncMemory = memory;
+        JsonFiles.Write(await DeviceFileAsync("freesync-memory"), memory);
+    }
+
+    private async Task SetFreeSyncMemoryAsync(bool enabled)
+    {
+        var memory = await FreeSyncMemoryAsync();
+        memory.Enabled = enabled;
+        await SaveFreeSyncMemoryAsync(memory);
+        if (!enabled) { Notice.Text = "已关闭 FreeSync 模式记忆。"; return; }
+        bool on = (await PictureSettings.ReadAdaptiveAsync(adb, Token))?.FreeSync == true;
+        Notice.Text = on
+            ? "已开启模式记忆。FreeSync 现在是开着的，先关一次再打开，才会记下开启前的画面模式。"
+            : "已开启模式记忆，下次打开 FreeSync 前会先记住当前画面模式。";
+    }
+
+    private async Task<int?> CurrentPictureModeAsync()
+    {
+        var text = (await adb.ShellAsync(["settings", "get", "global", Mode], Token)).Trim();
+        return int.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var mode) ? mode : null;
+    }
+
     private async Task FirmwareReadingsAsync()
     {
         // Tone mapping only exists inside an HDR picture mode; showing it in SDR invites
@@ -670,15 +775,122 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
     }
 
-    private static string ChoiceLabel(PictureControl field, int value) =>
-        field.Choices?.FirstOrDefault(c => c.Value == value).Label ?? value.ToString();
+    // 画面模式在固件里是编号，菜单只暴露三项：SDR 下是标准/游戏/电影，HDR 信号下换成
+    // HDR 标准 / HDR 游戏 / HDR 电影。这台固件（MiTV-MFFU1）的 HDR 编号是 18 / 16 / 17：
+    // 菜单里 16 显示「HDR 游戏」，而且 MiTVSettings 里根本没有「HDR 图片」这个字符串，
+    // 只有 HDR标准/HDR游戏/HDR电影/HDR艳丽。上游 PICTURE_SCENE_NAMES 的 15/16 是另一套机型。
+    //
+    // 24-43 不是画面模式，是 HDR 标准/游戏/电影下面的「预制场景」（picture_preset_scenario）：
+    // 游戏类 24-28（SDR）/ 29-33（HDR），PC 类 34-38（SDR）/ 39-43（HDR），PC 项即
+    // AdobeRGB / DCI-P3 / CG / 暗房 / sRGB。这些在电视菜单里确实存在，必须保留。
+    // 名字能对上本机 MiTVSettings 的 scene_mode_* 就用本机叫法，对不上的沿用上游。
+    private static readonly Dictionary<int, string> PictureModes = new()
+    {
+        [9] = "电影", [10] = "游戏", [14] = "标准",
+        [11] = "杜比视界明亮", [12] = "杜比视界柔和", [13] = "自定义",
+        [15] = "HDR 艳丽", [16] = "HDR 游戏", [17] = "HDR 电影", [18] = "HDR 标准",
+        [19] = "杜比视界游戏", [20] = "IMAX",
+        [21] = "FILMMAKER MODE", [22] = "HDR 显示器", [23] = "HDR FILMMAKER MODE",
+        [24] = "SDR 游戏 FPS", [25] = "SDR 游戏 RPG", [26] = "SDR 游戏 RTS",
+        [27] = "SDR 游戏 MOBA", [28] = "SDR 游戏 SPT",
+        [29] = "HDR 游戏 FPS", [30] = "HDR 游戏 RPG", [31] = "HDR 游戏 RTS",
+        [32] = "HDR 游戏 MOBA", [33] = "HDR 游戏 SPT",
+        [34] = "SDR PC AdobeRGB", [35] = "SDR PC DCI-P3", [36] = "SDR PC CG",
+        [37] = "SDR PC 暗房", [38] = "SDR PC sRGB",
+        [39] = "HDR PC AdobeRGB", [40] = "HDR PC DCI-P3", [41] = "HDR PC CG",
+        [42] = "HDR PC 暗房", [43] = "HDR PC sRGB", [44] = "HDR VIVID",
+        [64] = "标准预设", [65] = "标准预设", [66] = "标准预设", [67] = "标准预设", [68] = "标准预设"
+    };
+
+    private static string ModeLabel(int mode) =>
+        PictureModes.TryGetValue(mode, out var name) ? name : $"未知模式 {mode}";
+
+    // 实测：Windows 输出 SDR、电视菜单显示「标准」时，picture_mode 是 18。
+    // 也就是说这台固件的画面模式编号不区分 SDR / HDR，只有 18/16/17 一套，
+    // 菜单按信号给名字加「HDR」前缀。上游表里的 9/10/14 是另一套机型，本机不适用。
+    private static readonly (int Value, string Label)[] SdrModeChoices =
+        [(18, "标准"), (16, "游戏"), (17, "电影")];
+    private static readonly (int Value, string Label)[] HdrModeChoices =
+        [(18, "HDR 标准"), (16, "HDR 游戏"), (17, "HDR 电影")];
+
+    // 预制场景就是 picture_mode 自己的档位（写 36 时 g_video__picture_mode 跟着变 36）。
+    // 0.4.65 试过做成下拉，除「个人设定」外写进去都对不上，按用户要求撤掉，只保留编号到名字的映射。
+    // 预制场景只是父档位下的第二层，软件不区分具体是 MOBA 还是 RPG，统一显示父档位：
+    // 游戏类（24-33）归到 16，标准类（34-43）归到 18。编号统一后父档位也只有这两个。
+    private static int ParentMode(int mode) => mode switch
+    {
+        >= 24 and <= 33 => 16,
+        >= 34 and <= 43 => 18,
+        _ => mode
+    };
+
+    // 只会在 HDR 信号下出现的档位（18 不算：这台在 SDR 下也会停在 18）。
+    // 只会在 HDR 信号下出现的档位。16/17/18 不算：它们在 SDR 下是游戏/电影/标准。
+    private static bool IsHdrOnlyScene(int mode) =>
+        mode is 11 or 12 or 13 or 15 or 19 or 22 or 23 or 44
+            || mode is >= 29 and <= 33 || mode is >= 39 and <= 43;
+
+    // 和 MonitorHdr.InSceneAsync 同一套三级判断：Windows 说 HDR 就是 HDR；说 SDR 时只有
+    // 当前档位属于 HDR 专属场景才按 HDR 摆（电视接了主机的情况）；读不到才用宽集合兜底。
+    private static (int Value, string Label)[] ModeChoices(int? current)
+    {
+        // 编号不区分 SDR/HDR（18 在两种信号下都是「标准」），所以只信 Windows 的实际输出；
+        // 读不到时才用只在 HDR 下出现的档位兜底。
+        int? shown = current is int raw ? ParentMode(raw) : null;
+        bool hdr = WindowsHdrState.TryRead() switch
+        {
+            true => true,
+            false => false,
+            null => shown is int unknown && IsHdrOnlyScene(unknown)
+        };
+        return hdr ? HdrModeChoices : SdrModeChoices;
+    }
+
+    private static string ChoiceLabel(PictureControl field, int value)
+    {
+        if (field.Choices?.FirstOrDefault(c => c.Value == value).Label is { } named) return named;
+        return field.Key == Mode ? ModeLabel(value) : value.ToString();
+    }
 
     private void Setting(PictureControl field, int? current)
     {
         async Task Apply(int value)
         {
+            bool freeSync = field.Key == PictureSettings.FreeSyncKey;
+            int? restoreMode = null;
+            // FreeSync 一开就把画面锁到游戏模式，所以记忆必须在写入之前取。
+            if (freeSync && (await FreeSyncMemoryAsync()).Enabled)
+            {
+                bool wasOn = (await PictureSettings.ReadAdaptiveAsync(adb, Token))?.FreeSync == true;
+                var memory = await FreeSyncMemoryAsync();
+                if (value == 1 && !wasOn)
+                {
+                    if (await CurrentPictureModeAsync() is int mode)
+                    {
+                        memory.Previous = mode;
+                        await SaveFreeSyncMemoryAsync(memory);
+                    }
+                }
+                else if (value == 0 && wasOn)
+                {
+                    restoreMode = memory.Previous;
+                }
+            }
             var read = await PictureSettings.WriteAsync(adb, field, value, Token);
-            if (read != value || field.Key is Mode or Temperature or "tv_picture_light_sensor" or MonitorLight.ModeKey) await RenderAsync();
+            // 切 EDID 会重新协商链路，等画面恢复后再回读，否则读到的还是切换前的状态。
+            if (freeSync)
+            {
+                if (restoreMode is int target)
+                {
+                    await adb.ShellAsync(["settings", "put", "global", "picture_mode",
+                        target.ToString(System.Globalization.CultureInfo.InvariantCulture)], Token);
+                    await PictureSettings.RefreshPictureAsync(adb, Token);
+                }
+                await Task.Delay(2000, Token);
+                await RenderAsync();
+            }
+            else if (read != value || field.Key is Mode or Temperature or "tv_picture_light_sensor" or MonitorLight.ModeKey)
+                await RenderAsync();
             Notice.Text = read == value ? $"{field.Label} · 设置回读 {ChoiceLabel(field, read)}" :
                 $"显示器没有接受所选值。{field.Label}仍为 {ChoiceLabel(field, read)}。";
         }
@@ -689,15 +901,29 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             return;
         }
         var choice = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
-        foreach (var option in field.Choices) choice.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value });
-        choice.SelectedItem = choice.Items.Cast<ComboBoxItem>().SingleOrDefault(x => (int)x.Tag == current);
+        // 电视菜单随信号换一套档位：HDR 下是 18/16/17，SDR 下是 14/10/9。只摆当前信号那一套，
+        // 免得在 HDR 里点了「标准」却写进 SDR 的 14。
+        var options = field.Key == Mode ? ModeChoices(current) : field.Choices;
+        // 停在预制场景（24-43）时，一级下拉按父档位选中，具体是哪一项由下面的预制场景下拉表示。
+        int? shownMode = field.Key == Mode && current is int rawMode ? ParentMode(rawMode) : current;
+        foreach (var option in options) choice.Items.Add(new ComboBoxItem { Content = option.Label, Tag = option.Value });
+        choice.SelectedItem = choice.Items.Cast<ComboBoxItem>().FirstOrDefault(x => (int)x.Tag == shownMode);
         if (choice.SelectedItem == null && current.HasValue)
         {
-            var firmware = new ComboBoxItem { Content = $"当前固件档位 · {current}", Tag = current.Value, IsEnabled = false };
+            var firmware = new ComboBoxItem
+            {
+                Content = field.Key == Mode ? ModeLabel(current.Value) : $"当前固件档位 · {current}",
+                Tag = current.Value, IsEnabled = false
+            };
             choice.Items.Add(firmware);
             choice.SelectedItem = firmware;
         }
         var confirmed = choice.SelectedItem;
+        if (field.Key == Mode)
+        {
+            pictureModeBox = choice;
+            pictureModeShown = current;
+        }
         choice.PlaceholderText = "尚未设置";
         choice.SelectionChanged += async (_, _) =>
         {
@@ -789,8 +1015,19 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         disposed = true;
         StopConnectionMonitoring();
         connectionTimer.Tick -= ConnectionTimer_Tick;
+        modeSync.Stop();
+        modeSync.Tick -= ModeSync_Tick;
         lifetime.Cancel();
         adb.Dispose();
         lifetime.Dispose();
     }
+}
+
+/// <summary>The FreeSync mode memory a single display keeps on this computer.</summary>
+internal sealed class FreeSyncMemory
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>The picture mode the television was in before FreeSync was switched on.</summary>
+    public int? Previous { get; set; }
 }

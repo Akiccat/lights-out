@@ -283,10 +283,15 @@ public sealed partial class MonitorPanel
             if (field.Key == Mode && !field.Accepts(value)) field = await ReportedModeControlAsync();
             var actual = await PictureSettings.WriteAsync(adb, field, value, Token);
             if (actual != value) throw new IOException($"设备未确认「{field.Label}」。");
-            if (field.Key == Mode) await Task.Delay(800, Token);
+            if (field.Key is Mode or PictureSettings.Mode320Key or PictureSettings.FreeSyncKey)
+                await Task.Delay(2000, Token);
         }
 
-        foreach (var field in PictureSettings.Picture.Concat(PictureSettings.Game))
+        // FreeSync 会把设备锁在游戏模式，320Hz 又改写同一个 EDID，两者必须先于画面模式落地。
+        foreach (var field in new[] { PictureSettings.FreeSync, PictureSettings.Mode320 })
+            if (target.TryGetValue(field.Key, out int sync)) await WriteField(field, sync);
+        foreach (var field in PictureSettings.Picture.Concat(PictureSettings.Game)
+                     .Where(f => f.Key != PictureSettings.Mode320Key && f.Key != PictureSettings.FreeSyncKey))
             if (target.TryGetValue(field.Key, out int value)) await WriteField(field, value);
         var colorTemp = PictureSettings.Picture.Single(f => f.Key == Temperature);
         foreach (var field in PictureSettings.ColorGain)

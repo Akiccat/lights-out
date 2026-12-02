@@ -233,3 +233,195 @@ v0.4.42 显示参数改为以桌面端上游 Mimonitor_Toolbox 的页面定义�
 v0.4.43 所有显示参数的名称与档位值统一按上游 `mimonitor_toolbox/pages.py` 对齐。画面页：环境光感应改名为上游的「自动调整亮度」（键仍是 `tv_picture_light_sensor` + 原生 `g_video__light_sensor_switch`，isUpdate=1）；背光范围 1–100；色温冷色 1/标准 2/暖色 3/原色 6/自定义 0；精密控光 关 0/低 1/中 2/高 3；动态清晰度 关 0/低 1/中 2/高 3；灰阶响应时间 普通 1/快速 2/高速 3；色彩空间 自动 0/sRGB 3/AdobeRGB 4/DCI-P3 6/BT709 7/BT2020 5；HDR 色调映射 HGiG 0/层次 1/动态 2/明亮 3。游戏页：准星 关 0/1–5；动态准星 关 0/开 1；狙击镜 关 0/1.1x 1/1.3x 3/1.5x 5/1.7x 7/2.0x 10；狙击镜夜视 关 0/开 1（原名「夜视」）；FPS计数器 关 0/刷新率 1/柱状图 2（原名「帧率计数器」）；秒表 关 0/开 1；定时器 关 0/1分钟 60/5分钟 300/30分钟 1800/60分钟 3600。上游还有 320Hz竞技模式与 FreeSync Premium Pro，它们不是设置项，而是通过切换 HDMI EDID 版本实现，Lights Out 尚未接入，界面文案已改为如实说明。打包为 `LightsOut-0.4.43-win-x64`。
 
 v0.4.44 补完其余页面的名称同步。屏幕灯：「灯效模式」改为上游的「炫彩灯模式」，档位不变（关闭 4/照明 0/纯色 2/屏幕同色 1/七彩梦境 3），亮度挡位 1–15、照明色温 2700K 0/4000K 1/6500K 2、纯色颜色 冰蓝 0/流金 1/天青 2/草地 3/日落 4 均与上游一致。输入与声音：声音输出改为上游写法「HDMI(eARC)」（值仍为 0 本机扬声器 / 8 HDMI(eARC) / 5 耳机孔，3 作 ARC 兼容读作 HDMI(eARC)）；信号源改为上游的「DP」「USBC」（值 23 HDMI 1 / 24 HDMI 2 / 29 DP / 30 USBC）。打包为 `LightsOut-0.4.44-win-x64`。上游还剩 320Hz竞技模式与 FreeSync Premium Pro 未接，二者需切换 HDMI EDID 版本（`g_fusion_picture__hdmi_edid_version`）并在 DP 输入下改 `g_video__dp_adaptive_sync`，属于会短暂中断信号的操作，待确认后再做。
+
+v0.4.45 接入 320Hz竞技模式与 FreeSync Premium Pro，放在「显示参数 · 运动与响应」。编码照上游：HDMI 下两者共用一个 EDID 枚举 `g_fusion_picture__hdmi_edid_version`（1 都关 / 3 只开 FreeSync / 6 只开 320Hz / 5 都开），FreeSync 另有 `g_video__freesync_switch`（3 开 / 0 关）；DP/USB-C（输入源 29/30）改 `g_fusion_picture__dp_edid_version`（3 开 / 2 关）与 `g_video__dp_adaptive_sync`（1/0），切换后照旧广播 `PIC_MODE_CHANGED`。本机实测（MiTV-MFFU1，OS3.0.120.0，HDMI 1）：EDID 写 6 与 5 均被接受并保持；写 3 后 `g_video__freesync_switch` 变 3、画面模式自动从 14（标准）切到 18（游戏），关闭后不会自己切回，界面上已提示。踩坑记录：`PictureTool` 的最后一个参数是结果文件，`set` 漏写结果文件时 `value` 会取默认 -1，把 `g_video__freesync_switch` 写成 -1 之后固件会连带拒绝 EDID 写入并读回 255 —— 读写原生键时必须带结果文件路径。切换 EDID 会重新协商 HDMI，屏幕瞬时黑屏，写入后延迟 800 毫秒再回读确认。打包为 `LightsOut-0.4.45-win-x64`。
+
+v0.4.46 补上「FreeSync 模式记忆」，开关在「运动与响应」里 FreeSync 下面。打开后：从关到开时先把当前画面模式记下来（一开就锁游戏模式，所以必须在写入前取），关闭时把它写回 `picture_mode` 并刷新画面；重复打开不会覆盖记忆。开关和记忆值存在 `local/monitor/devices/<设备>/freesync-memory.json`，每台显示器一份，断开连接时重置。记忆关闭时行为不变，界面提示仍提醒用户自己选回模式。实测已确认 `settings put global picture_mode 14` 能把 18（游戏）恢复成标准。打包为 `LightsOut-0.4.46-win-x64`。
+
+v0.4.47 修「颜色增强」的读写并删掉「蓝延伸」。实测标定：在电视菜单把「颜色增强」调到「低」之后，`g_video__vid_auto_color` 变成 1，而设置库里的 `tv_picture_video_auto_color` 仍是 0 —— 菜单只写原生键、不回写设置库，所以原先只读设置库会一直显示旧档位。现在该项读写都以原生键为准（`NativeRead`），`PictureSettings.AutoColor` 绑定 `g_video__vid_auto_color`。另外所有走设置库的普通项在写完后补了一条 `PIC_MODE_CHANGED` 刷新广播（上游每次写都补），保证画质引擎重新取值。「蓝延伸」（`tv_picture_video_blue_stretch` / `g_video__vid_blue_stretch`）不在上游画面页里，是早先自己从固件翻出来的项，按用户要求从界面和代码里移除。打包为 `LightsOut-0.4.47-win-x64`。
+
+v0.4.48 把「颜色增强」验证出来的规则推广到其余增强项：电视的画质菜单直接写原生键、不回写设置库，所以对比度增强（`g_video__vid_luma`）、局部对比度（`g_video__vid_local_contrast`）、黑色校正（`g_video__vid_black_stretch`）、暗场增强（`g_video__vid_gamma_mode`）、动态降噪（`g_video__vid_nr`）、超分辨率增强（`g_video__vid_aisr`）全部改成按原生键读写（`NativeRead`）。打包位寄存器（暗场增强与 Gamma 共用 `g_video__vid_gamma_mode`）的打包基准也从原生值取，避免用设置库里的旧值把相邻字节写错。实测六个原生键都返回 0（关闭），读取正常。Gamma 没有独立原生键，仍走设置库；色彩管理逐色保持原样。打包为 `LightsOut-0.4.48-win-x64`。
+
+v0.4.49 「清晰度与细节」按电视菜单「清晰度」页重排：锐度、超分辨率增强、动态降噪、MPEG降噪。新增 MPEG降噪（`tv_picture_advance_video_mpeg_nr` / `g_video__vid_mpeg_nr`，实测两个键都存在且为 0）。「动态清晰度」移到「运动与响应」，因为菜单的清晰度页没有它；同时删掉"精密细节降噪"的渲染引用（上游没有、菜单也没有，而且这个键在画面数组里根本没定义，从来没显示过）。电视菜单的「平滑渐变」底层键尚未确认：`g_video__vid_deblocking` 存在但值为 1 与菜单显示的"关闭"对不上，`g_video__vid_smooth_gradation` / `vid_banding` / `vid_deband` 都不存在，写 `settings smooth_gradient` 也不影响任何已知寄存器，等实测标定后再接。打包为 `LightsOut-0.4.49-win-x64`。
+
+## 0.4.50 — 显示参数页收敛到上游
+
+按用户要求，把无法与上游 `mimonitor_toolbox/pages.py` 对齐的项全部删除：对比度增强、局部对比度、黑色校正、暗场增强、Gamma、颜色增强、动态降噪、MPEG 降噪、超分辨率增强，以及「色彩管理 · 逐色」整页（含 21 个逐色滑块）。这些值需要时再单独提出来加。
+
+页面重排为三组，组内顺序贴上游：画面与亮度（画面模式、自动调整亮度、背光、黑色级别、对比度、锐度、精密控光）、色彩（色温、色彩空间、饱和度、色调、RGB 增益）、运动与响应（动态清晰度、灰阶响应时间、运动补偿、320Hz、FreeSync）。
+
+代码侧同时删掉 `Enhancements` 数组、`ColorTuneFields`、`Shift`/`WritePackedAsync` 的打包写入路径。打包为 `LightsOut-0.4.50-win-x64`。
+
+## 0.4.51 — 电视端组件卡片合并画质读取工具
+
+原来「电视端组件」卡片的文案写的是"为电脑端读取响应时间、HDR 色调映射和色域等画质参数"，容易被理解成组件就是画质通道。实际分工是：APK 负责 ADB 保活（ADB 掉了只有电视本地应用能把它拉回来）+ 读 4 项画质；`PanelTool.jar` 负责读写全部原生寄存器，且只能由电脑端通过 TvService 部署。
+
+卡片改为同时管理两件事：新增「画质读取工具 已部署/未部署」状态行、说明文字和「重新部署画质读取工具」按钮。探测用 `TvService ls <jar>><sdcard文件>` 再看内容，注意带 `2>&1` 会被 TvService 的字符串解析吞掉、探测永远为空。`MonitorTool` 新增 `DeployedAsync` / `RedeployAsync`（后者先停 daemon，再清部署标记重推）。打包为 `LightsOut-0.4.51-win-x64`。
+
+## 0.4.52 — ADB 随包内置
+
+platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`source.properties` 放进 `assets/adb/`，由 csproj 复制到 `Assets/Adb/`。`MonitorAdb.InstallAsync` 先尝试 `CopyBundled`（本地复制，瞬间完成、不需要网络），缺失时才回落到原来的 Google 下载路径。仓库体积增加约 9 MB，压缩包里约 3 MB。
+
+首次使用的提示面板文案从「首次使用需要下载 Google 的 Android 连接组件，约 8 MB」改为「连接组件已随软件附带…不需要联网」，按钮从「同意条款并下载」改为「启用连接组件」。打包为 `LightsOut-0.4.52-win-x64`。
+
+## 0.4.53 — HDR 区块不再被 FreeSync 误触发
+
+现象：开 FreeSync 后，界面下面冒出「HDR 色调映射」。原因是 FreeSync 会把画面模式切到 18，而 HDR 判定用的是 `15–19 || 25–34 || 76` 的区间，18 正好落在里面。
+
+上游 `core.py` 的 `HDR_TONE_MAPPING_PICTURE_MODES` 里 18 是 Dolby Vision IQ，但这台固件（MiTV-MFFU1 / OS3.0.120.0）实际把它当 FreeSync 游戏模式用，`picture_mode=18` 时 `picture_hdr_tone_mapping` 仍报 5、`dumpsys` 里没有任何 HDR 信号标记，说明模式编号与上游表不是一套。
+
+改为逐个列出真正的 HDR 场景（11/12/13/15/16/17/19/22/23/29–33/39–44/76），22 号以后按项写死，18 排除。APK 侧 `PanelControl.hdrScene` 未同步（这台机器缺 JDK/Android SDK，重建 APK 会失败），桌面端实际走 jar，不受影响。打包为 `LightsOut-0.4.53-win-x64`。
+
+## 0.4.54 — 画面模式显示名称而非编号
+
+画面模式的下拉框只有标准/游戏/电影三项，系统自己切到 18 之类的内部编号时，原来显示「当前固件档位 · 18」。改为维护一张编号到名称的表（照上游 `PICTURE_SCENE_NAMES`），下拉框和提示行都显示名称。
+
+18 在上游表里是 Dolby Vision IQ，但这台固件实测是 FreeSync 切过去的游戏变体，命名为「游戏（FreeSync）」；表里没有的编号仍显示「未知模式 N」，不猜。打包为 `LightsOut-0.4.54-win-x64`。
+
+## 0.4.55 — HDR 判定改用 Windows 输出状态
+
+0.4.53 把 18 号从 HDR 场景里排除是错的：实测 EDID=1、`freesync_switch`=0（FreeSync 根本没开），`picture_mode` 仍是 18，背光 100。说明这台固件在 HDR 信号下不改画面模式，18 只是「游戏」在两种信号下的共同编号。同时 `g_video__vid_hdr_type/status/mode/hdr10/dolby_vision/signal_hdr/pq_mode` 全部返回 -1，电视不暴露 HDR 状态。
+
+改为参考上游 `windows.py` 的思路，用 Windows 的显示配置判断：`DisplayConfigGetDeviceInfo(GET_ADVANCED_COLOR_INFO)` 的 `advancedColorEnabled` 位（实测 HDR 时 supported=1/enabled=1/encoding=RGB/bits=10）。Windows 说开了 HDR 就算 HDR；说 SDR 时只认固件自己的 HDR 专属场景（不含 18）；读不到才退回上游 `display_features.py` 的模式集合兜底（含 18）。
+
+18 的名称同时改回「游戏」。打包为 `LightsOut-0.4.55-win-x64`。
+
+## 0.4.56 — 18 号模式更正为「HDR 标准」
+
+0.4.55 把 18 命名成「游戏」是错的。用户电视菜单实测为「HDR 标准」，与上游 `core.py` 的 `memc_mode_display_name()`（18 → HDR 标准）一致；`PICTURE_SCENE_NAMES` 里 18 = Dolby Vision IQ 是另一套机型的表，本机不适用。
+
+顺带在「画面与亮度」下加一行提示：HDR 信号下电视自己切到 HDR 标准/游戏/电影（18/15/17），下拉里的标准/游戏/电影是 SDR 档位。打包为 `LightsOut-0.4.56-win-x64`。
+
+## 0.4.57 — 画面模式随信号切换档位
+
+电视菜单在 HDR 下换一套档位：HDR 标准 / HDR 游戏 / HDR 电影（18 / 15 / 17），SDR 下是标准 / 游戏 / 电影（14 / 10 / 9）。界面原来只摆 SDR 三项，HDR 里点「标准」会写进 14。
+
+现在 `ModeChoices()` 先问 Windows 的 HDR 状态，读不到再看当前档位是否属于 HDR 场景；HDR 下下拉变成 18/15/17，标签统一带 HDR 前缀区分。`PictureSettings.Mode` 的 Choices 同时容纳两套值，写入校验和预设回放都能通过。真机实测 18 → 15 → 17 → 18 全部被接受并读回一致，测试后已还原 18。打包为 `LightsOut-0.4.57-win-x64`。
+
+## 0.4.58 — 补上运动补偿的生效条件提示
+
+「运动与响应」里运动补偿下面加了上游原文提示：仅支持电影/游戏等非标准模式，需关闭 FreeSync、320Hz/DLG 且输入信号 ≤ 120Hz。依据 `pages.py` 的 hint 与 `core.py` 的 `MEMC_DISALLOWED_PICTURE_MODES`（14/18/22、30–43、69–73 等不生效，当前 HDR 标准 18 就在其中）。只加提示，不改任何写入逻辑。打包为 `LightsOut-0.4.58-win-x64`。
+
+## 0.4.59 — 运动补偿按当前模式显隐
+
+新增 `PictureSettings.SupportsMemc(mode)`，逐条对应上游 `core.py` 的 `MEMC_DISALLOWED_PICTURE_MODES`：2、14、18、22、30–43、69–73 不支持。当前 `picture_mode` 落在这些档位时，「运动与响应」里不再渲染运动补偿，只留一句「当前画面模式（X）不支持运动补偿，该项已隐藏」。模式读不到时照常显示，避免误藏。打包为 `LightsOut-0.4.59-win-x64`。
+
+## 0.4.60 — 画面模式跟随遥控器改动
+
+现象：电视上切到 HDR 游戏（`picture_mode` = 15）后，显示页仍显示「HDR 图片」（16）。原因是页面只在进入/点刷新时读一次，遥控器改动不会通知电脑端。
+
+显示页开着时每 3 秒读一次 `picture_mode`（只读这一个键）：新值仍在当前下拉列表里就只改选中项（`syncingModeBox` 抑制 SelectionChanged，避免回写），换成另一套档位（HDR↔SDR）才整页重绘。定时器在 `Dispose` 里停掉。打包为 `LightsOut-0.4.60-win-x64`。
+
+## 0.4.61 — HDR 判定改用 DXGI ColorSpace
+
+两个真问题：
+
+1. `DisplayConfigGetDeviceInfo(GET_ADVANCED_COLOR_INFO)` 的 advancedColorEnabled 位在这台机器上关掉 HDR 后仍是 1（10-bit 高级色还开着），于是 HDR 区块和 HDR 档位一直挂着。改用上游 `windows.py` 的做法：DXGI `IDXGIOutput6.GetDesc1().ColorSpace == RGB_FULL_G2084_NONE_P2020` 才算 HDR。实测关 HDR 后 colorSpace=0（SDR），开 HDR 时是 12。
+2. 画面模式下拉只在进页面时读一次，遥控器改动后不刷新。显示页每 3 秒读一次 `picture_mode` 和 Windows HDR 状态：模式仍在列表里就只挪选中项，HDR 状态变化或模式换套（HDR↔SDR）才整页重绘；`syncingModeBox` 抑制程序化选中触发的写回。
+
+`ModeChoices` 改成和 `MonitorHdr.InSceneAsync` 同一套三级判断（Windows 明确 SDR 时 18 不再按 HDR 处理）。打包为 `LightsOut-0.4.61-win-x64`。
+
+## 0.4.62 — 修正本机 HDR 档位编号（16 = HDR 游戏）
+
+用户电视菜单显示「HDR 游戏」时，`picture_mode` 实际是 **16**，我们按上游表当成「HDR 图片」，下拉里因此出现灰掉的「HDR 图片」。
+
+证据：MiTVSettings 的资源里只有 HDR标准 / HDR游戏 / HDR电影 / HDR艳丽，**没有「HDR 图片」**；这台固件的枚举是 16 游戏、17 电影、18 标准（15 才是图片，菜单未暴露）。上游 `PICTURE_SCENE_NAMES` 的 15/16 是另一套机型。
+
+改为：HDR 下拉 = 18 HDR 标准 / 16 HDR 游戏 / 17 HDR 电影；`PictureModes` 的 15/16 对调。打包为 `LightsOut-0.4.62-win-x64`。
+
+## 0.4.63 — 画面模式名称全部换成本机固件叫法
+
+不切 EDID 时菜单看不到全部模式，所以名称以解包结果为准。从 `MiTVSettings.apk` 的 `resources.arsc` 取出 `scene_mode_*` 共 25 条，再从 `classes.dex` 里 `ColorDetailView` 的 `SparseIntArray`（`const/4 v1, N` + `const v2, rid` + `SparseIntArray.put`）解出键位，得到本机固件自带的模式名全集：
+
+| 键 | 名称 | 键 | 名称 |
+|---|---|---|---|
+| 0 | 标准模式 | 14 | HLG模式 |
+| 1 | 用户模式 | 15 | HDR游戏 |
+| 2 | 显示器模式 | 16 | HDR艳丽 |
+| 3 | 电影模式 | 17 | HDR电影 |
+| 4 | 游戏模式 | 18 | 杜比视界IQ |
+| 5 | 艳丽模式 | 19 | 杜比视界游戏 |
+| 6 | 运动模式 | 20 | IMAX模式 |
+| 8/9 | HDR标准 | 21 | FILMMAKER MODE |
+| 9 | HDR10 | 22 | HDR显示器 |
+| 10 | HDR10+ | 23 | HDR FILMMAKER MODE |
+| 11 | 杜比视界明亮 | 24 | 杜比视界FILMMAKER MODE |
+| 12 | 杜比视界柔和 | 44 | HDR VIVID |
+| 13 | 自定义 | | |
+
+结论：上游 `PICTURE_SCENE_NAMES` 里的 24-28（SDR 游戏 FPS/RPG/RTS/MOBA/SPT）、29-33（HDR 游戏子模式）、34-43（PC AdobeRGB/DCI-P3/CG/暗房/sRGB）、64-68（标准预设）在本机固件里**没有任何对应字符串**，是上游那台游戏电视的产品线专属场景，已从表和 HDR 场景集合里删掉。名字逐条改为本机叫法：`Dolby Vision 暗场`→`杜比视界柔和`、`Dolby Vision 自定义`→`自定义`、`HDR 图片`→`HDR 艳丽`、`Filmmaker`→`FILMMAKER MODE`、`HDR Filmmaker`→`HDR FILMMAKER MODE`、`HDR Vivid`→`HDR VIVID`，并补上 20 IMAX、24 杜比视界 FILMMAKER MODE。
+
+需要说明的边界：这张 `SparseIntArray` 是 Android 层 `getSceneMode()` 的编码（0/3/4/14/18…），与我们读的原生键 `g_video__vid_pic_mode`（实测 9/10/14/16/17/18）并不是同一套编号。所以 9/10/14/16/17/18 用实机确认值，其余编号仍借用上游的编号位置，只把名字换成本机官方叫法；`MonitorHdr` 的 HDR 场景集合同步收敛到本机存在的档位。打包为 `LightsOut-0.4.63-win-x64`。
+
+## 0.4.64 — 撤销 0.4.63 的删除（24-43 是预制场景）
+
+0.4.63 把 24-43、64-68 当成「上游别的机型才有的模式」删掉了，这是错的。24-43 不是画面模式，是 **`picture_preset_scenario`（预制场景）**：在 HDR 标准 / HDR 游戏 / HDR 电影之下再选一层，游戏类 24-28（SDR）/ 29-33（HDR），PC 类 34-38（SDR）/ 39-43（HDR），PC 项就是菜单里的 AdobeRGB / DCI-P3 / CG / 暗房 / sRGB。它们和 `picture_mode` 是两个字段、两套取值，不能因为 `picture_mode` 里读不到就判它们不存在。
+
+本版把 24-43、64-68 全部加回 `PictureModes`，`IsHdrScene` / `IsHdrOnlyScene` / `MonitorHdr` 的 29-33、39-43、76 一并恢复。仍保留 0.4.63 里更贴合本机固件的名字修正（杜比视界柔和 / 自定义 / HDR 艳丽 / FILMMAKER MODE / HDR FILMMAKER MODE / HDR VIVID）和新增的 20 IMAX。
+
+待确认：用户口述 PC 预制场景是 6 项（AdobeRGB / DCI-P3 / CG / 暗房 / sRGB / 自定义），上游表只有 5 项，第 6 项「自定义」的编号还没核对。打包为 `LightsOut-0.4.64-win-x64`。
+
+## 0.4.65 — 画面模式下面加预制场景下拉
+
+预制场景不是独立设置项，**它就是 `picture_mode` 自己的档位**：实测写 `picture_mode=36` 后 `g_video__picture_mode` 跟着变成 36，而 `g_video__preset_picture_mode` 回到 0（那是 0-5 的场景序号，不是编号）。写入路径和电视菜单相同。
+
+固件里的对应关系（`DisplayDetailView` 的四个 `int[]`，结构 `[画面模式, 预制场景×5]` + `str_preset_scenario_*` 文案）：
+
+| 一级 | 编号 | 预制场景 |
+|---|---|---|
+| 标准（SDR） | 14 | sRGB 38、AdobeRGB 34、DCI P3 35、CG 设计 36、暗室 37 |
+| 游戏（SDR） | 10 | FPS 24、RPG 25、RTS 26、MOBA 27、SPT 28 |
+| HDR 标准 | 18 | sRGB 43、AdobeRGB 39、DCI P3 40、CG 设计 41、暗室 42 |
+| HDR 游戏 | 16 | FPS 29、RPG 30、RTS 31、MOBA 32、SPT 33 |
+| 电影 / HDR 电影 | 9 / 17 | 固件无对应数组，不显示这一行 |
+
+改动：`PictureControl` 增加 `AnyValue`（画面模式允许写 24-43）；`ParentMode()` 把预制值映射回父档位，一级下拉和 3 秒轮询都按父档位显示；`PresetRow()` 渲染第二行，「个人设定」等于回到父档位本身。
+
+这一版没有对电视做任何写入验证，交给用户实测。打包为 `LightsOut-0.4.65-win-x64`。
+
+## 0.4.66 — 撤掉预制场景下拉
+
+用户实测 0.4.65：「除了个人设定，其他一个也对不上」。预制场景下拉整行删除，`PresetRow` / `PresetChoice` / 四个场景表 / `PictureControl.AnyValue` 全部回退，写入面回到只有 14/10/9/18/16/17 六个档位。
+
+保留的只有纯显示逻辑：`ParentMode()` 把 24-43 映射回父档位，电视自己停在预制场景时一级下拉显示「标准 / 游戏」而不是「未知模式 36」，不提供任何写入入口。`PictureModes` 里 24-43 的名字映射照旧保留（菜单里存在的项不删）。打包为 `LightsOut-0.4.66-win-x64`。
+
+## 0.4.67 — SDR 档位编号纠正：18/16/17，不是 14/10/9
+
+现象：Windows 是 SDR、电视菜单显示「标准」，软件里却写着「HDR 标准」。
+
+实测：那一刻 `picture_mode` 是 **18**，Windows DXGI ColorSpace 不是 HDR（`WindowsHdrState=False`）。18 不在旧的 SDR 列表（14/10/9）里，于是下拉退回「当前固件档位」灰色项，而名字查的是 HDR 表，就显示成「HDR 标准」。
+
+根因：**这台固件的画面模式编号不区分 SDR / HDR**，只有 18/16/17 一套，菜单按信号给名字加「HDR」前缀。上游 `PICTURE_SCENE_NAMES` 的 9/10/14 是另一套机型，0.4.57 把它当成本机 SDR 档位，之后一直没被菜单文字核过。
+
+改动：
+- `SdrModeChoices` = 标准 18 / 游戏 16 / 电影 17；`HdrModeChoices` 同编号，标签加 HDR 前缀。
+- `ModeChoices` 不再用编号猜信号，只信 `WindowsHdrState`；读不到时才用纯 HDR 专属档位兜底。
+- `IsHdrOnlyScene` / `MonitorHdr.HdrOnlyScenes` 去掉 16/17/18，它们不再是 HDR 专属。
+- 「当前是 HDR 信号」那句提示也改为只看 Windows 状态。
+- `PictureSettings` 里画面模式的合法值收敛为 18/16/17/15。
+
+18 = 标准 是实测确认的；16/17 在 SDR 下叫游戏/电影是按同一套编号推断，等用户切一次核对。打包为 `LightsOut-0.4.67-win-x64`。
+
+## 0.4.68 — 停在预制场景时只显示父档位
+
+0.4.67 里 `ParentMode` 还留着旧编号（24-28→10、34-38→14），电视停在 MOBA（27）时匹配不上，仍然冒出灰色的「SDR 游戏 MOBA」。
+
+按用户要求，预制场景不细分，只表示「在哪个一级档位下」：24-33 → 16（游戏），34-43 → 18（标准），所以停在 MOBA 时下拉显示「游戏」或「HDR 游戏」，具体是 MOBA 还是 RPG 不再出现在界面上。打包为 `LightsOut-0.4.68-win-x64`。
+
+## 0.4.69 — 画面模式一变就整页重读
+
+现象：从 MOBA 之类的预制场景切回「个人设定」，软件不刷新，页面上的背光、对比度、色彩还停在切换前的数值。
+
+原因：3 秒轮询只在新值能匹配下拉项时「挪一下选中项」，不重读数值。27 → 16 这类切换父档位没变，界面上看不出差别，但固件给每个档位各存一套参数，实际数值整套换了。
+
+改为 picture_mode 一变就 `RenderAsync()` 整页重读。`syncingModeBox` 随之失去用途（整页重绘时选中项在事件挂载前就设好，不会回写），一并删除。打包为 `LightsOut-0.4.69-win-x64`。
+
+## 0.4.70 — 画面模式改走原生键直写，避免切换闪屏
+
+现象：在软件里切画面模式会闪一下屏，电视自己的菜单不闪。
+
+原因：原来只写设置库 `picture_mode` 再发 `com.xiaomi.mitv.action.PIC_MODE_CHANGED --ei picmode 7`，这条路径会让面板把整套 PQ 重载一次。官方菜单是直接改原生值，只生效一次。
+
+改为 `Native = g_video__picture_mode` 直写（`PictureTool set`），设置库同步写入但不发广播（`Refresh = false`），避免二次重载。
+
+这一版没有实机验证：如果 `g_video__picture_mode` 不接受写入，界面会直接报「电视没有接受这项设置」，不会静默失败。打包为 `LightsOut-0.4.70-win-x64`。

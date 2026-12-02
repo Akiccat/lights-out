@@ -20,6 +20,7 @@
     <None Include="..\..\assets\LightsOut.ico" Link="Assets\LightsOut.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\artifacts\monitor\LightsOut.Monitor.apk" Link="Assets\LightsOut.Monitor.apk" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\artifacts\monitor\PanelTool.jar" Link="Assets\PanelTool.jar" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <None Include="..\..\assets\adb\*" Link="Assets\Adb\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Update="size-presets.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <PackageReference Include="Microsoft.WindowsAppSDK.WinUI" Version="2.6.5" />
     <PackageReference Include="Microsoft.WindowsAppSDK.Runtime" Version="2.6.5" />

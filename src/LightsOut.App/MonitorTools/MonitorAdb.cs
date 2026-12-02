@@ -13,8 +13,11 @@ internal sealed class MonitorAdb : IDisposable
     private static readonly string Root = Path.Combine(ProductPaths.Root, "local", "monitor");
     private static readonly string Tools = Path.Combine(Root, "platform-tools-37.0.3");
     private static readonly string Adb = Path.Combine(Tools, "adb.exe");
+    private static readonly string Bundled = Path.Combine(AppContext.BaseDirectory, "Assets", "Adb");
     private const string Download = "https://dl.google.com/android/repository/platform-tools_r37.0.3-win.zip";
     private const string PackageHash = "89D108360A3BF2924D3BEA837239EDACCC22FD6FF5BEFD3787C4348A9FE4F09D";
+    private static readonly string[] ToolFiles =
+        ["adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "source.properties"];
     private Process? server;
     private ChildProcessJob? job;
     private int port;
@@ -51,12 +54,27 @@ internal sealed class MonitorAdb : IDisposable
         var stage = Directory.CreateDirectory(Path.Combine(Root, "install-" + Guid.NewGuid().ToString("N"))).FullName;
         try
         {
-            await DownloadToolsAsync(stage, token).ConfigureAwait(false);
+            // 随包分发的 adb 优先：离线可用，也不必每次重装都去 Google 拉一遍。
+            if (!CopyBundled(stage)) await DownloadToolsAsync(stage, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             try { Directory.Move(stage, Tools); }
             catch (IOException) when (Installed) { }
         }
         finally { if (Directory.Exists(stage)) Directory.Delete(stage, true); }
+    }
+
+    /// <summary>Copies the adb shipped next to the executable; false when the package is missing it.</summary>
+    private static bool CopyBundled(string stage)
+    {
+        try
+        {
+            foreach (var name in ToolFiles)
+                if (!File.Exists(Path.Combine(Bundled, name))) return false;
+            foreach (var name in ToolFiles)
+                File.Copy(Path.Combine(Bundled, name), Path.Combine(stage, name), true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
     private static async Task DownloadToolsAsync(string stage, CancellationToken token)
@@ -84,7 +102,7 @@ internal sealed class MonitorAdb : IDisposable
             throw new InvalidDataException("Google 连接组件校验失败，请重新下载。");
         archiveFile.Position = 0;
         using var archive = new ZipArchive(archiveFile, ZipArchiveMode.Read);
-        foreach (var name in new[] { "adb.exe", "AdbWinApi.dll", "AdbWinUsbApi.dll", "NOTICE.txt", "source.properties" })
+        foreach (var name in ToolFiles)
         {
             var entry = archive.GetEntry("platform-tools/" + name) ?? throw new InvalidDataException("连接组件不完整。");
             using var data = entry.Open();

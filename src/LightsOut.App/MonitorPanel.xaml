@@ -39,9 +39,9 @@
                         <TextBlock Text="连接显示器" FontSize="20"/>
 
                         <StackPanel x:Name="Installer" Spacing="8" Visibility="Collapsed">
-                            <TextBlock Text="首次使用需要下载 Google 的 Android 连接组件，约 8 MB。" TextWrapping="Wrap"/>
+                            <TextBlock Text="连接组件已随软件附带（Android platform-tools 37.0.3），首次使用会解压到本地，不需要联网。" TextWrapping="Wrap"/>
                             <HyperlinkButton Content="Google Android SDK 使用条款" NavigateUri="https://developer.android.com/studio/terms"/>
-                            <Button Content="同意条款并下载" Click="Install_Click" Style="{StaticResource AccentButtonStyle}"
+                            <Button Content="启用连接组件" Click="Install_Click" Style="{StaticResource AccentButtonStyle}"
                                     HorizontalAlignment="Stretch"/>
                         </StackPanel>
 

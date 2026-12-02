@@ -54,6 +54,8 @@ public final class PanelControl {
 
     private static boolean hdrScene(ContentResolver resolver) {
         // The global picture mode contains the MTK ID. These are the HDR scenes offered by the TV menu.
+        // 18 在这台固件上是 FreeSync 切过去的游戏模式，桌面端已改走 PanelTool 的精确判定；
+        // 这段 APK 侧逻辑暂时保留原样，等能重建 APK 时再同步。
         int mode = Settings.Global.getInt(resolver, "picture_mode", -1);
         return (mode >= 15 && mode <= 19) || (mode >= 25 && mode <= 34) || mode == 76;
     }
