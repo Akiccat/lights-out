@@ -427,6 +427,8 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 
 发版流程：改 `Directory.Build.props` 的 `Version` → 提交 → `git tag vX.Y.Z` → 推 tag。
 
+仓库只保留项目代码。`AGENTS.md` 这类本地 AI 协作约定不进版本库（`.gitignore` 里连同 `.claude/`、`.cursor/`、`.workbuddy/` 等一起忽略），并且已经从全部历史里重写掉，远端任何提交都查不到它。
+
 ## 0.4.70 — 画面模式改走原生键直写，避免切换闪屏
 
 现象：在软件里切画面模式会闪一下屏，电视自己的菜单不闪。
