@@ -416,6 +416,17 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 
 改为 picture_mode 一变就 `RenderAsync()` 整页重读。`syncingModeBox` 随之失去用途（整页重绘时选中项在事件挂载前就设好，不会回写），一并删除。打包为 `LightsOut-0.4.69-win-x64`。
 
+## GitHub Actions：自动构建与发布
+
+`.github/workflows/release.yml`：推 `v*` 标签时在 `windows-latest` 上构建便携包并创建 Release；`workflow_dispatch` 只跑构建、把 zip 作为 artifact 留下，用来验证。
+
+- 电视端 `LightsOut.Monitor.apk` / `PanelTool.jar` 只有 25 KB 和 13 KB，已随源码放进 `artifacts/monitor/`，CI 不需要 JDK 与 Android SDK。
+- `LightsOut.App.csproj` 的两个 Android 构建 Target 加了 `Condition="'$(SkipCompanionBuild)' != 'true'"`，CI 传 `-p:SkipCompanionBuild=true` 跳过。
+- 构建步骤与 `scripts/package.ps1` 对齐：publish 两次 → 编译 `PortableLauncher.cs` → 写 `.portable` → 拷使用说明 → 校验 17 个必需文件 → 压缩 → 上传 / 发版。
+- 首次验证：tag `v0.4.70` 触发 run `46900647808`，产出 `LightsOut-0.4.70-win-x64.zip`（73.7 MB）并挂到 Release 上。
+
+发版流程：改 `Directory.Build.props` 的 `Version` → 提交 → `git tag vX.Y.Z` → 推 tag。
+
 ## 0.4.70 — 画面模式改走原生键直写，避免切换闪屏
 
 现象：在软件里切画面模式会闪一下屏，电视自己的菜单不闪。
