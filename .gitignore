@@ -28,3 +28,14 @@ session*.json
 # OS files
 Thumbs.db
 Desktop.ini
+
+# 本地 AI 工作流，不属于项目代码
+AGENTS.md
+CLAUDE.md
+.claude/
+.cursor/
+.workbuddy/
+.agents/
+.continue/
+.aider*
+*.mdc
