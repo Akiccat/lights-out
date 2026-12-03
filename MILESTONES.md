@@ -438,3 +438,5 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 改为 `Native = g_video__picture_mode` 直写（`PictureTool set`），设置库同步写入但不发广播（`Refresh = false`），避免二次重载。
 
 这一版没有实机验证：如果 `g_video__picture_mode` 不接受写入，界面会直接报「电视没有接受这项设置」，不会静默失败。打包为 `LightsOut-0.4.70-win-x64`。
+
+打包收尾：包里那份说明文件去掉了。`package.ps1` 没有 BOM，`使用说明.md` 这个中文目标名被当成 ANSI 解码，产物里一直是乱码文件名；文档留在 `docs/portable.md`，不再复制进发布包。tag `v0.4.70` 重建过一次，Release 附件已换成不含该文件的包。
