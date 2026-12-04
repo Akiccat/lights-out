@@ -33,6 +33,7 @@ final class AdbKeepAlive {
     static final int PORT = 5555;
     private static final String PREFERENCES = "guardian";
     private static final String LAST = "last";
+    private static final String LAST_AT = "lastAt";
     private static final String FAILURES = "failures";
     private static final String SINCE = "since";
     private static final String HISTORY = "history";
@@ -44,10 +45,11 @@ final class AdbKeepAlive {
     static final int MIN_INTERVAL = 30;
     static final int MAX_INTERVAL = 3600;
 
+    // adb_wifi_enabled 没有列进来：固件按 BSSID 自己管理它，5G 下会反复被置 0，
+    // 而 5555 的 TCP ADB 不依赖它。反复拨它只会制造无意义的设置写入。
     private static final String[] SWITCHES = {
         "development_settings_enabled",
-        "adb_enabled",
-        "adb_wifi_enabled"
+        "adb_enabled"
     };
 
     private AdbKeepAlive() { }
@@ -244,8 +246,13 @@ final class AdbKeepAlive {
         boolean working = result.contains("adbd=up");
         String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " " + result;
         synchronized (AdbKeepAlive.class) {
+            // 前台服务和任务链都会按时跑一遍，同一次健康状态不必记两行。
+            long now = System.currentTimeMillis();
+            if (result.equals(preferences.getString(LAST, "")) &&
+                    now - preferences.getLong(LAST_AT, 0) < 55_000L) return;
             SharedPreferences.Editor editor = preferences.edit();
             editor.putString(LAST, result);
+            editor.putLong(LAST_AT, now);
             editor.putString(HISTORY, push(preferences.getString(HISTORY, ""), line));
             if (working) {
                 editor.putInt(FAILURES, 0);

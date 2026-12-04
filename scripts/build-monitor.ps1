@@ -37,7 +37,15 @@ try {
     Invoke-BuildTool "$jdk\javac.exe" (@('--release','8','-Xlint:-options','-encoding','UTF-8','-classpath',$android,'-d',$classes) + $sources)
     $bytecode = @(Get-ChildItem -LiteralPath $classes -Recurse -Filter '*.class' | ForEach-Object FullName)
     Invoke-BuildTool "$jdk\java.exe" (@('-cp',"$buildTools\lib\d8.jar",'com.android.tools.r8.D8','--min-api','28','--lib',$android,'--output',$stage) + $bytecode)
-    Invoke-BuildTool "$buildTools\aapt2.exe" @('link','-o',"$stage\base.apk",'--manifest',"$source\AndroidManifest.xml",'-I',$android)
+    # 无障碍服务的配置只能通过 @xml 资源引用，所以有 res 目录时先编译再链接。
+    $res = Join-Path $source 'res'
+    if (Test-Path -LiteralPath $res) {
+        $resZip = Join-Path $stage 'res.zip'
+        Invoke-BuildTool "$buildTools\aapt2.exe" @('compile','--dir',$res,'-o',$resZip)
+        Invoke-BuildTool "$buildTools\aapt2.exe" @('link','-o',"$stage\base.apk",'--manifest',"$source\AndroidManifest.xml",'-I',$android,'-R',$resZip)
+    } else {
+        Invoke-BuildTool "$buildTools\aapt2.exe" @('link','-o',"$stage\base.apk",'--manifest',"$source\AndroidManifest.xml",'-I',$android)
+    }
     Invoke-BuildTool "$jdk\jar.exe" @('uf',"$stage\base.apk",'-C',$stage,'classes.dex')
     Invoke-BuildTool "$buildTools\zipalign.exe" @('-f','4',"$stage\base.apk","$stage\aligned.apk")
     $signer = "$buildTools\lib\apksigner.jar"
@@ -49,6 +57,10 @@ try {
     $env:LIGHTSOUT_SIGN_PASS = $priorPass
     if (Test-Path -LiteralPath $stage) {
         $resolved = (Resolve-Path -LiteralPath $stage).Path
-        if ($resolved.StartsWith("$project\.tools\monitor-build-", [StringComparison]::OrdinalIgnoreCase)) { Remove-Item -LiteralPath $resolved -Recurse -Force }
+        if ($resolved.StartsWith("$project\.tools\monitor-build-", [StringComparison]::OrdinalIgnoreCase)) {
+            # 清理失败不该让已经签好的 APK 变成一次失败的构建；残留目录下次还能覆盖使用。
+            try { Remove-Item -LiteralPath $resolved -Recurse -Force -ErrorAction Stop }
+            catch { Write-Warning "临时目录未能删除：$resolved" }
+        }
     }
 }

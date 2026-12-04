@@ -7,6 +7,7 @@ internal static class MonitorCompanion
     private const string Uri = "content://lightsout.monitor.control";
     internal static string Package => Path.Combine(AppContext.BaseDirectory, "Assets", "LightsOut.Monitor.apk");
     internal const string PackageId = "lightsout.monitor";
+    internal const string AccessibilityService = "lightsout.monitor/lightsout.monitor.AdbGuardianAccessibilityService";
 
     internal static async Task<bool> InstalledAsync(MonitorAdb adb, CancellationToken token)
     {
@@ -17,8 +18,7 @@ internal static class MonitorCompanion
         return packages.Contains("package:" + PackageId);
     }
 
-    internal static async Task<int> ProtocolAsync(MonitorAdb adb, CancellationToken token)
-    {
+    internal static async Task<int> ProtocolAsync(MonitorAdb adb, CancellationToken token)    {
         var version = await CallAsync(adb, "version", token);
         if (!version.TryGetValue("protocol", out var protocol)) throw new IOException("已安装，组件未返回协议版本。");
         return protocol;
@@ -111,6 +111,51 @@ internal static class MonitorCompanion
         return GuardianConfig.Parse(fields.GetValueOrDefault("status") ?? "");
     }
 
+    /// <summary>
+    /// Applies what the guardian needs before it can survive a power cycle: the secure-settings
+    /// grant, the doze whitelist and the accessibility binding. Installing the package alone
+    /// leaves all three unset, which is why the old build could never restore ADB.
+    /// </summary>
+    internal static async Task<CompanionHealth> ConfigureAsync(MonitorAdb adb, CancellationToken token)
+    {
+        if (!await InstalledAsync(adb, token)) throw new FileNotFoundException("电视端组件尚未安装。");
+        await adb.ShellAsync(["pm", "grant", PackageId, "android.permission.WRITE_SECURE_SETTINGS"], token);
+        await adb.ShellAsync(["cmd", "deviceidle", "whitelist", "+" + PackageId], token);
+        var current = (await adb.ShellAsync(["settings", "get", "secure", "enabled_accessibility_services"], token)).Trim();
+        var services = current is "" or "null" ? AccessibilityService
+            : current.Split(':').Contains(AccessibilityService, StringComparer.Ordinal) ? current
+            : current + ":" + AccessibilityService;
+        await adb.ShellAsync(["settings", "put", "secure", "enabled_accessibility_services", services], token);
+        await adb.ShellAsync(["settings", "put", "secure", "accessibility_enabled", "1"], token);
+        // First contact starts the service and arms the job queue.
+        await CallGuardianAsync(adb, "guardian", null, token);
+        return await HealthAsync(adb, token);
+    }
+
+    /// <summary>
+    /// Reads the four states that decide whether the guardian can come back on its own.
+    /// </summary>
+    internal static async Task<CompanionHealth> HealthAsync(MonitorAdb adb, CancellationToken token)
+    {
+        const string script =
+            "printf '__A__=%s\\n' \"$(settings get secure enabled_accessibility_services)\"; " +
+            "printf '__W__=%s\\n' \"$(dumpsys deviceidle whitelist | grep -c lightsout.monitor)\"; " +
+            "printf '__S__=%s\\n' \"$(dumpsys activity services lightsout.monitor | grep -c GuardianService)\"; " +
+            "printf '__U__=%s\\n' \"$(dumpsys package lightsout.monitor | grep 'User 0:' | head -n 1)\"";
+        var raw = await adb.ShellAsync([script], token);
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in raw.Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = line.Split('=', 2);
+            if (pair.Length == 2 && pair[0].StartsWith("__", StringComparison.Ordinal)) values[pair[0]] = pair[1];
+        }
+        bool accessibility = (values.GetValueOrDefault("__A__") ?? "").Split(':').Contains(AccessibilityService, StringComparer.Ordinal);
+        bool whitelisted = int.TryParse(values.GetValueOrDefault("__W__"), out var white) && white > 0;
+        bool service = int.TryParse(values.GetValueOrDefault("__S__"), out var running) && running > 0;
+        bool stopped = (values.GetValueOrDefault("__U__") ?? "").Contains("stopped=true", StringComparison.Ordinal);
+        return new CompanionHealth(accessibility, whitelisted, service, stopped);
+    }
+
     private static async Task<Dictionary<string, string>> CallGuardianAsync(MonitorAdb adb, string method, string? setting, CancellationToken token)
     {
         string[] args = ["content", "call", "--uri", Uri, "--method", method];
@@ -151,6 +196,23 @@ internal static class MonitorCompanion
                 else if (pair[0] == "interval" && int.TryParse(pair[1], out var seconds)) interval = seconds;
             }
             return new GuardianConfig(enabled, interval);
+        }
+    }
+
+    /// <summary>The states that let the guardian come back without help.</summary>
+    internal sealed record CompanionHealth(bool Accessibility, bool Whitelisted, bool Service, bool Stopped)
+    {
+        internal bool Ok => Accessibility && Whitelisted && Service && !Stopped;
+
+        internal string Describe()
+        {
+            if (Ok) return "正常，重启后能自己恢复";
+            List<string> missing = [];
+            if (Stopped) missing.Add("被系统停止");
+            if (!Service) missing.Add("常驻服务未运行");
+            if (!Accessibility) missing.Add("无障碍未启用");
+            if (!Whitelisted) missing.Add("不在待机白名单");
+            return string.Join("，", missing);
         }
     }
 }

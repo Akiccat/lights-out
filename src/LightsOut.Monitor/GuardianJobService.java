@@ -9,11 +9,13 @@ import android.content.Context;
 import android.os.SystemClock;
 
 /**
- * The only entry that keeps wireless ADB alive.
+ * Keeps wireless ADB reachable through the system job queue.
  *
- * This firmware drops boot broadcasts aimed at third-party packages, so nothing here listens for
- * one. A persisted job is re-queued by the system itself after a restart, which is the one path the
- * firmware cannot filter out.
+ * This job is only one of the guardian's entries. A persisted job survives a restart while the
+ * package is not stopped, but this firmware force-stops every third-party package when it powers
+ * down, which cancels the queue outright. The boot receiver, the started service and the
+ * accessibility binding are what bring the package back; this queue is what keeps checking in
+ * between those events.
  *
  * There is no periodic job. A periodic job stores "one interval" as its next run time, so after a
  * restart the first pass waits a full period; measured on this display that was 28 minutes. A

@@ -130,6 +130,12 @@ public sealed partial class MonitorPanel
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { status = ex.Message; }
             ControlRow("组件通信", Label(status));
+            try
+            {
+                var health = await MonitorCompanion.HealthAsync(adb, Token);
+                ControlRow("保活状态", Label(health.Describe()));
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException) { ControlRow("保活状态", Label(ex.Message)); }
         }
         ToolsList.Children.Add(ActionButton(installed ? "更新或重新安装组件" : "安装电视端组件", () => ChangeCompanionAsync(install: true)));
         if (installed) ToolsList.Children.Add(ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)));
@@ -176,7 +182,12 @@ public sealed partial class MonitorPanel
         bool? expected = null;
         try
         {
-            if (install) await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
+            if (install)
+            {
+                await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
+                // 装完还要授权、加白名单、绑无障碍，否则重启后没人能把 ADB 打开。
+                await MonitorCompanion.ConfigureAsync(adb, Token);
+            }
             else await adb.UninstallCompanionAsync(Token);
             expected = install;
         }

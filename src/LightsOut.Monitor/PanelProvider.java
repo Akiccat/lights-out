@@ -18,7 +18,10 @@ public final class PanelProvider extends ContentProvider {
         // First contact with the package is also what puts the guardian into the system queue.
         // A pass that is already running must not re-schedule itself, so it is left alone.
         Context context = getContext();
-        if (context != null && !"guardianSet".equals(method) && !"guardianIn".equals(method)) GuardianJobService.arm(context);
+        if (context != null && !"guardianSet".equals(method) && !"guardianIn".equals(method)) {
+            GuardianJobService.arm(context);
+            GuardianService.start(context);
+        }
         if ("version".equals(method)) {
             result.putInt("protocol", 1);
             result.putInt("picture", 1);

@@ -266,6 +266,15 @@ public sealed partial class MonitorPanel
             }));
             ToolsList.Children.Add(Label("间隔越短，重启或停电后恢复得越快，唤醒也越频繁；系统调度会让实际间隔比设定值长一些。"));
             ControlRow("当前状态", Label(DescribeGuardian(report.Status)));
+            var health = await MonitorCompanion.HealthAsync(adb, Token);
+            ControlRow("恢复能力", Label(health.Describe()));
+            if (!health.Ok)
+                ToolsList.Children.Add(ActionButton("修复保活（授权 / 白名单 / 无障碍）", async () =>
+                {
+                    var fixedHealth = await MonitorCompanion.ConfigureAsync(adb, Token);
+                    Notice.Text = "保活已修复：" + fixedHealth.Describe();
+                    await RenderAsync();
+                }));
             if (report.Passes.Length > 0)
                 ToolsList.Children.Add(Label("最近检查\n" + string.Join("\n", report.Passes.Reverse().Take(3))));
         }

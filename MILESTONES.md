@@ -440,3 +440,22 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 这一版没有实机验证：如果 `g_video__picture_mode` 不接受写入，界面会直接报「电视没有接受这项设置」，不会静默失败。打包为 `LightsOut-0.4.70-win-x64`。
 
 打包收尾：包里那份说明文件去掉了。`package.ps1` 没有 BOM，`使用说明.md` 这个中文目标名被当成 ANSI 解码，产物里一直是乱码文件名；文档留在 `docs/portable.md`，不再复制进发布包。tag `v0.4.70` 重建过一次，Release 附件已换成不含该文件的包。
+
+## 0.4.71 — 保活照上游重做，能扛住关机
+
+现象：电视开着一整天，PC 端仍然连不上；手动打开 ADB 之后保活也不自己恢复。
+
+根因（电视 events 日志）：`12-03 23:49:15 PowerManagerService killAllThirdApp forcestop packageName:lightsout.monitor`。这台固件在关机/待机时 force-stop 所有第三方应用，force-stop 会取消该包的全部 JobScheduler 任务（包括 `setPersisted(true)`）并把包标记成 stopped；stopped 不会因为开机自动清除，只有应用被再次启动才会。原来只有一条持久任务，被清掉之后就再没有入口。日志里 12-03 22:57 之后到 12-04 21:32 完全空白，21:32 是桌面端 `content call` 把进程拉起来的。
+
+附带发现：`WRITE_SECURE_SETTINGS: granted=false`，从未授权，所以即便任务跑起来，恢复 ADB 也会直接 `SecurityException`。
+
+对照上游 `com.yihoooong.monitorguardian`：无障碍服务 + 多个开机广播（含 `miui.intent.action.BOOT_COMPLETED`、`mitv.action.STR_BOOT_COMPLETED`）+ 前台服务 + AlarmManager，安装时 `pm grant`、`cmd deviceidle whitelist`、写 `enabled_accessibility_services`；`adb_wifi_enabled` 明确不参与（固件按 BSSID 管理，5G 下会反复置 0，不影响 5555）。
+
+改动：
+- APK 1.17：新增 `BootReceiver`、`GuardianService`、`AdbGuardianAccessibilityService`（带 `res/xml/accessibility_service.xml`）；`SWITCHES` 去掉 `adb_wifi_enabled`；同一结果 55 秒内不重复记历史。
+- 桌面端：安装后自动 `pm grant` + `cmd deviceidle whitelist` + 绑定无障碍 + 首次 `content call`；组件卡片和「ADB 保活」里都显示恢复能力，异常时给「修复保活」按钮。
+- `build-monitor.ps1` 支持 `res/` 资源（aapt2 compile + `-R`），清理临时目录失败不再让构建失败。
+
+限制：这台固件拒绝第三方应用转前台（`AppsRelaunchController: Refused to start foreground service`），所以服务以普通 started service 运行，靠无障碍绑定维持进程优先级；通知只在允许时出现。
+
+打包为 `LightsOut-0.4.71-win-x64`。电视端已装 1.17，四个条件（grant / 白名单 / 无障碍 / 服务）实测齐全；重启后的实际恢复能力还要等一次真正的关机验证。
