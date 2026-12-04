@@ -470,3 +470,19 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 - APK 1.18（versionCode 19），随包分发。
 
 打包为 `LightsOut-0.4.72-win-x64`。
+
+## 0.4.73 — 确认弹窗改成自绘按钮
+
+截图里三处问题，根因都在 `ContentDialog` 的默认行为：
+
+- **强调色落在「取消」上**：模板只给「默认按钮」上强调色，而为防 Enter 误触卸载设了 `DefaultButton = ContentDialogButton.Close`，于是被涂成砖色的是取消，真正要执行的卸载反而是灰的。
+- **两个按钮各占一半**：WinUI 3 的内置按钮行是等分整行的 Grid，不随文字收缩。
+- **弹窗是半透明的**：默认背景是亚克力，在这套浅色主题里没生效模糊，背后的「MiTV-MFFU1」直接透过来。
+
+改动：
+
+- `App.xaml` 覆盖 `ContentDialogBackground`、`ContentDialogBorderBrush`、`ContentDialogSeparatorBorderBrush`、`ContentDialogSmokeFill`：不透明纸色 `#FBF6E7` + 暖色遮罩 `#55241C12`。
+- `ConfirmActionAsync` 不再用内置按钮：标题 19 SemiBold、正文 13 次级色、右下角一行按钮，动作按钮砖色实心 `#AC4736`（hover `#BB533F`、pressed `#93392B`，16 圆角），取消用默认浅色按钮。Esc 关闭，点空白处不关闭。
+- 预设保存 / 资料编辑这两个弹窗还是内置按钮，只跟着换成了不透明表面。
+
+打包为 `LightsOut-0.4.73-win-x64`。

@@ -221,13 +221,59 @@ public sealed partial class MonitorPanel
         Notice.Text = $"当前显示器 · {library.Count} 个预设";
     }
 
+    /// <summary>
+    /// 确认弹窗的按钮自己画。ContentDialog 只会把强调色给「默认按钮」，把默认按钮设成取消时，
+    /// 被涂成强调色的就是取消，真正要执行的动作反而是灰的；内置按钮行还会等分整个对话框宽度。
+    /// 这里沿用页面的卡片配色，只摆一行右对齐的按钮。
+    /// </summary>
     private async Task<bool> ConfirmActionAsync(string title, string description, string button)
     {
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = title, Content = description,
-            PrimaryButtonText = button, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close };
+        static Microsoft.UI.Xaml.Media.SolidColorBrush Fill(byte r, byte g, byte b) =>
+            new(global::Windows.UI.Color.FromArgb(255, r, g, b));
+        var cream = Fill(0xFF, 0xF9, 0xEA);
+        var confirm = new Button
+        {
+            Content = button, MinWidth = 88, Padding = new Thickness(20, 6, 20, 6),
+            CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(0)
+        };
+        confirm.Resources["ButtonBackground"] = Fill(0xAC, 0x47, 0x36);
+        confirm.Resources["ButtonBackgroundPointerOver"] = Fill(0xBB, 0x53, 0x3F);
+        confirm.Resources["ButtonBackgroundPressed"] = Fill(0x93, 0x39, 0x2B);
+        confirm.Resources["ButtonForeground"] = cream;
+        confirm.Resources["ButtonForegroundPointerOver"] = cream;
+        confirm.Resources["ButtonForegroundPressed"] = cream;
+        var cancel = new Button
+        {
+            Content = "取消", MinWidth = 88, Padding = new Thickness(20, 6, 20, 6),
+            CornerRadius = new CornerRadius(16)
+        };
+        var body = new StackPanel { Spacing = 6, MaxWidth = 380 };
+        body.Children.Add(new TextBlock
+        {
+            Text = title, FontSize = 19, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            TextWrapping = TextWrapping.Wrap, Foreground = Fill(0x29, 0x29, 0x23)
+        });
+        body.Children.Add(new TextBlock
+        {
+            Text = description, FontSize = 13, TextWrapping = TextWrapping.Wrap,
+            Foreground = Fill(0x59, 0x54, 0x45), Margin = new Thickness(0, 0, 0, 12)
+        });
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        actions.Children.Add(confirm);
+        actions.Children.Add(cancel);
+        body.Children.Add(actions);
+        var dialog = new ContentDialog { XamlRoot = XamlRoot, Content = body, MinWidth = 420 };
+        bool accepted = false;
+        confirm.Click += (_, _) => { accepted = true; dialog.Hide(); };
+        cancel.Click += (_, _) => dialog.Hide();
         openDialog = dialog;
-        try { return await dialog.ShowAsync() == ContentDialogResult.Primary && !Token.IsCancellationRequested; }
+        try { await dialog.ShowAsync(); }
         finally { openDialog = null; }
+        return accepted && !Token.IsCancellationRequested;
     }
 
     private static bool SameValues(PresetValues first, PresetValues second) =>

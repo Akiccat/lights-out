@@ -27,6 +27,11 @@
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelected" Color="#F2E4CA"/>
                     <SolidColorBrush x:Key="ListViewItemBackgroundSelectedPointerOver" Color="#EBDBB9"/>
                     <SolidColorBrush x:Key="ListViewItemBackgroundPointerOver" Color="#F6EFDE"/>
+                    <!-- 弹窗用不透明的纸色，默认的亚克力在这套浅色里会透出背后的文字。 -->
+                    <SolidColorBrush x:Key="ContentDialogBackground" Color="#FBF6E7"/>
+                    <SolidColorBrush x:Key="ContentDialogBorderBrush" Color="#C5BCA4"/>
+                    <SolidColorBrush x:Key="ContentDialogSeparatorBorderBrush" Color="#E2D8BF"/>
+                    <SolidColorBrush x:Key="ContentDialogSmokeFill" Color="#55241C12"/>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
             <FontFamily x:Key="ContentControlThemeFontFamily">Microsoft YaHei UI, Noto Sans SC, Segoe UI</FontFamily>
