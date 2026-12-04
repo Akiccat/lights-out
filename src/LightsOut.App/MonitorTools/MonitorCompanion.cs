@@ -18,10 +18,44 @@ internal static class MonitorCompanion
         return packages.Contains("package:" + PackageId);
     }
 
-    internal static async Task<int> ProtocolAsync(MonitorAdb adb, CancellationToken token)    {
-        var version = await CallAsync(adb, "version", token);
-        if (!version.TryGetValue("protocol", out var protocol)) throw new IOException("已安装，组件未返回协议版本。");
-        return protocol;
+    internal static async Task<int> ProtocolAsync(MonitorAdb adb, CancellationToken token) =>
+        (await VersionAsync(adb, token)).Protocol;
+
+    /// <summary>
+    /// 随包分发的组件版本。数字来自 <c>AndroidManifest.xml</c>，由构建时写进程序集元数据，
+    /// 所以升级 APK 后不用再改这里。
+    /// </summary>
+    internal static readonly CompanionVersion Bundled = ReadBundled();
+
+    private static CompanionVersion ReadBundled()
+    {
+        int code = 0;
+        string name = "";
+        foreach (var item in typeof(MonitorCompanion).Assembly
+                     .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+                     .Cast<System.Reflection.AssemblyMetadataAttribute>())
+        {
+            if (item.Key == "CompanionVersionCode" && int.TryParse(item.Value, out var parsed)) code = parsed;
+            else if (item.Key == "CompanionVersionName") name = item.Value ?? "";
+        }
+        return new CompanionVersion(1, code, name);
+    }
+
+    /// <summary>装在这台显示器上的组件版本；旧组件不上报时 <c>Code</c> 为 0。</summary>
+    internal static async Task<CompanionVersion> VersionAsync(MonitorAdb adb, CancellationToken token)
+    {
+        // versionName 是字符串，走不了只认整数的 CallAsync。
+        var version = await CallTextAsync(adb, "version", token);
+        if (!version.TryGetValue("protocol", out var protocolText) || !int.TryParse(protocolText, out var protocol))
+            throw new IOException("已安装，组件未返回协议版本。");
+        int code = version.TryGetValue("versionCode", out var codeText) && int.TryParse(codeText, out var parsed) ? parsed : 0;
+        return new CompanionVersion(protocol, code, version.GetValueOrDefault("versionName") ?? "");
+    }
+
+    internal sealed record CompanionVersion(int Protocol, int Code, string Name)
+    {
+        internal bool Outdated => Code < Bundled.Code;
+        internal string Describe => Code == 0 ? "未知（组件较旧）" : Name.Length == 0 ? Code.ToString(CultureInfo.InvariantCulture) : Name;
     }
 
     internal static async Task<Dictionary<string, int>> ReadAsync(MonitorAdb adb, CancellationToken token)
@@ -86,6 +120,23 @@ internal static class MonitorCompanion
             else if (method == "setHdr" && pair[0] == "error")
                 throw new IOException("电视未确认 HDR 硬件档位已切换。");
             else throw new IOException("电视端组件未能读取画质设置，请刷新后重试。");
+        }
+        return values;
+    }
+
+    /// <summary>同一个 bundle 调用，但保留字符串值；版本号这类字段只有它读得出来。</summary>
+    private static async Task<Dictionary<string, string>> CallTextAsync(MonitorAdb adb, string method, CancellationToken token)
+    {
+        var raw = await adb.ShellAsync(["content", "call", "--uri", Uri, "--method", method], token);
+        const string prefix = "Result: Bundle[{";
+        if (raw == "Result: Bundle[{}]") return [];
+        if (!raw.StartsWith(prefix, StringComparison.Ordinal) || !raw.EndsWith("}]", StringComparison.Ordinal))
+            throw new IOException("显示器控制组件没有返回数据。");
+        var values = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in raw[prefix.Length..^2].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
+        {
+            var pair = entry.Split('=', 2);
+            if (pair.Length == 2) values[pair[0]] = pair[1];
         }
         return values;
     }

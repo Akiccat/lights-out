@@ -3,6 +3,7 @@ package lightsout.monitor;
 import android.content.ContentProvider;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.pm.PackageInfo;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
@@ -25,6 +26,17 @@ public final class PanelProvider extends ContentProvider {
         if ("version".equals(method)) {
             result.putInt("protocol", 1);
             result.putInt("picture", 1);
+            // 版本由清单决定，电脑端据此判断要不要提示更新；读不到时返回 0，界面按旧版处理。
+            Context app = getContext();
+            if (app != null) {
+                try {
+                    PackageInfo info = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+                    result.putInt("versionCode", (int) info.getLongVersionCode());
+                    result.putString("versionName", info.versionName);
+                } catch (Exception unknown) {
+                    result.putInt("versionCode", 0);
+                }
+            }
             return result;
         }
         // The guardian is plain application code, so it runs without switching identity.

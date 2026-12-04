@@ -108,6 +108,13 @@ public sealed partial class MonitorPanel
         ShowDevice();
     }
 
+    /// <summary>版本栏文字：装的是哪一版，比随包的旧还是新。</summary>
+    private static string DescribeVersion(MonitorCompanion.CompanionVersion version) =>
+        version.Code == 0 ? "未知（组件较旧，建议更新）"
+        : version.Outdated ? $"{version.Describe} · 可更新到 {MonitorCompanion.Bundled.Name}"
+        : version.Code > MonitorCompanion.Bundled.Code ? $"{version.Describe} · 比电脑端新"
+        : $"{version.Describe} · 最新";
+
     private async Task RenderCompanionPageAsync(bool? expectedInstalled = null)
     {
         ToolsList.Children.Add(Label("电视上的应用名为「Lights Out 显示器控制」。它常驻电视，重启或 ADB 被系统关掉后会自己把 ADB 重新打开，同时负责读取响应时间、HDR 色调映射和色域等少数画质参数。"));
@@ -120,16 +127,18 @@ public sealed partial class MonitorPanel
             return;
         }
         ControlRow("安装状态", Label(installed ? "已安装" : "未安装"));
+        MonitorCompanion.CompanionVersion? version = null;
         if (installed)
         {
             string status;
             try
             {
-                var protocol = await MonitorCompanion.ProtocolAsync(adb, Token);
-                status = protocol == 1 ? "正常" : $"协议 {protocol} 与电脑端不兼容";
+                version = await MonitorCompanion.VersionAsync(adb, Token);
+                status = version.Protocol == 1 ? "正常" : $"协议 {version.Protocol} 与电脑端不兼容";
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { status = ex.Message; }
             ControlRow("组件通信", Label(status));
+            if (version != null) ControlRow("组件版本", Label(DescribeVersion(version)));
             try
             {
                 var health = await MonitorCompanion.HealthAsync(adb, Token);
@@ -137,7 +146,10 @@ public sealed partial class MonitorPanel
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { ControlRow("保活状态", Label(ex.Message)); }
         }
-        ToolsList.Children.Add(ActionButton(installed ? "更新或重新安装组件" : "安装电视端组件", () => ChangeCompanionAsync(install: true)));
+        string installLabel = !installed ? "安装电视端组件"
+            : version is { Outdated: true } ? $"更新组件到 {MonitorCompanion.Bundled.Name}"
+            : "更新或重新安装组件";
+        ToolsList.Children.Add(ActionButton(installLabel, () => ChangeCompanionAsync(install: true)));
         if (installed) ToolsList.Children.Add(ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)));
 
         // 画质读取工具和上面的常驻组件是两件事：一个是保活看门狗，一个是读写面板原生寄存器。

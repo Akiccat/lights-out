@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="19" android:versionName="1.18">
+          package="lightsout.monitor" android:versionCode="20" android:versionName="1.19">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
     <!-- Required for setPersisted(true): the system re-queues the guardian job after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -8,10 +8,6 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Granted once over ADB; lets the guardian write the developer switches at boot. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
-    <!-- 前台服务让进程有一个固件不会随手清掉的身份；JobScheduler 链只是备用入口。 -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <application android:label="Lights Out 显示器控制" android:allowBackup="false">
         <uses-library android:name="com.xiaomi.mitv.api" android:required="false"/>
         <uses-library android:name="mitvmiddlewareimpl" android:required="true"/>
@@ -19,7 +15,7 @@
         <provider android:name=".PanelProvider" android:authorities="lightsout.monitor.control"
                   android:exported="true" android:permission="android.permission.DUMP"/>
         <!-- 固件在关机/待机时 force-stop 全部第三方应用，持久任务会被一起清掉。开机广播
-             （含小米和电视自己的 action）、前台服务、无障碍服务是三条互相独立的回归路径。 -->
+             （含小米和电视自己的 action）、常驻服务、无障碍服务是三条互相独立的回归路径。 -->
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter android:priority="1000">
                 <action android:name="android.intent.action.BOOT_COMPLETED"/>
@@ -30,8 +26,7 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
             </intent-filter>
         </receiver>
-        <service android:name=".GuardianService" android:exported="false"
-                 android:foregroundServiceType="dataSync"/>
+        <service android:name=".GuardianService" android:exported="false"/>
         <service android:name=".AdbGuardianAccessibilityService" android:exported="true"
                  android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>

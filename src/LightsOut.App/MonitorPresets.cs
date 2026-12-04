@@ -222,41 +222,29 @@ public sealed partial class MonitorPanel
     }
 
     /// <summary>
-    /// 确认弹窗的按钮自己画。ContentDialog 只会把强调色给「默认按钮」，把默认按钮设成取消时，
+    /// 确认弹窗的按钮自己摆。ContentDialog 只会把强调色给「默认按钮」，把默认按钮设成取消时，
     /// 被涂成强调色的就是取消，真正要执行的动作反而是灰的；内置按钮行还会等分整个对话框宽度。
-    /// 这里沿用页面的卡片配色，只摆一行右对齐的按钮。
+    /// 按钮样式直接取主题里的 AccentButtonStyle 和默认按钮，颜色、圆角、hover 与页面其它按钮同源。
     /// </summary>
     private async Task<bool> ConfirmActionAsync(string title, string description, string button)
     {
-        static Microsoft.UI.Xaml.Media.SolidColorBrush Fill(byte r, byte g, byte b) =>
-            new(global::Windows.UI.Color.FromArgb(255, r, g, b));
-        var cream = Fill(0xFF, 0xF9, 0xEA);
         var confirm = new Button
         {
-            Content = button, MinWidth = 88, Padding = new Thickness(20, 6, 20, 6),
-            CornerRadius = new CornerRadius(16), BorderThickness = new Thickness(0)
+            Content = button, MinWidth = 88, Padding = new Thickness(16, 5, 16, 5),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
         };
-        confirm.Resources["ButtonBackground"] = Fill(0xAC, 0x47, 0x36);
-        confirm.Resources["ButtonBackgroundPointerOver"] = Fill(0xBB, 0x53, 0x3F);
-        confirm.Resources["ButtonBackgroundPressed"] = Fill(0x93, 0x39, 0x2B);
-        confirm.Resources["ButtonForeground"] = cream;
-        confirm.Resources["ButtonForegroundPointerOver"] = cream;
-        confirm.Resources["ButtonForegroundPressed"] = cream;
-        var cancel = new Button
-        {
-            Content = "取消", MinWidth = 88, Padding = new Thickness(20, 6, 20, 6),
-            CornerRadius = new CornerRadius(16)
-        };
-        var body = new StackPanel { Spacing = 6, MaxWidth = 380 };
+        var cancel = new Button { Content = "取消", MinWidth = 88, Padding = new Thickness(16, 5, 16, 5) };
+        var body = new StackPanel { Spacing = 8, MaxWidth = 380 };
         body.Children.Add(new TextBlock
         {
-            Text = title, FontSize = 19, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
-            TextWrapping = TextWrapping.Wrap, Foreground = Fill(0x29, 0x29, 0x23)
+            Text = title, FontSize = 20, TextWrapping = TextWrapping.Wrap
         });
         body.Children.Add(new TextBlock
         {
             Text = description, FontSize = 13, TextWrapping = TextWrapping.Wrap,
-            Foreground = Fill(0x59, 0x54, 0x45), Margin = new Thickness(0, 0, 0, 12)
+            Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
+                global::Windows.UI.Color.FromArgb(255, 89, 84, 69)),
+            Margin = new Thickness(0, 0, 0, 10)
         });
         var actions = new StackPanel
         {
@@ -266,7 +254,10 @@ public sealed partial class MonitorPanel
         actions.Children.Add(confirm);
         actions.Children.Add(cancel);
         body.Children.Add(actions);
-        var dialog = new ContentDialog { XamlRoot = XamlRoot, Content = body, MinWidth = 420 };
+        var dialog = new ContentDialog
+        {
+            XamlRoot = XamlRoot, Content = body, MinWidth = 420, Padding = new Thickness(20, 16, 20, 16)
+        };
         bool accepted = false;
         confirm.Click += (_, _) => { accepted = true; dialog.Hide(); };
         cancel.Click += (_, _) => dialog.Hide();

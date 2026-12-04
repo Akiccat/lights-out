@@ -486,3 +486,20 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 - 预设保存 / 资料编辑这两个弹窗还是内置按钮，只跟着换成了不透明表面。
 
 打包为 `LightsOut-0.4.73-win-x64`。
+
+## 0.4.74 — 电视端组件带版本号，确认弹窗改回设计令牌
+
+组件版本：
+
+- `version` 方法现在返回 `versionCode` / `versionName`（`PackageManager.getPackageInfo`）。1.19 起才上报，旧组件读回 0，界面显示「未知（组件较旧，建议更新）」。
+- 期望版本不再手写：csproj 在构建时从 `src/LightsOut.Monitor/AndroidManifest.xml` 正则取版本号，写进 `AssemblyMetadata`，升级 APK 不用改 C#。
+- 组件卡片新增「组件版本」：`1.19 · 最新` / `1.18 · 可更新到 1.19` / `比电脑端新`；落后时安装按钮直接变成「更新组件到 1.19」。
+
+弹窗：
+
+- 按钮改用 `AccentButtonStyle` + 默认按钮：强调色 `#9C402C`、圆角走 `ControlCornerRadius`（11），hover / pressed 全部来自主题，不再自带一套 `#AC4736` 和 16 圆角。
+- 标题 20 号（与卡片标题一致），正文 13 号次级色，弹窗表面仍是 `#FBF6E7` + `#C5BCA4` 描边、`OverlayCornerRadius`（15）。
+
+顺手清掉清单里已无用的前台服务权限（`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS`）和 `foregroundServiceType`。
+
+打包为 `LightsOut-0.4.74-win-x64`。

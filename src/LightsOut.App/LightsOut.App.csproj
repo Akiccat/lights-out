@@ -12,6 +12,22 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>..\..\assets\LightsOut.ico</ApplicationIcon>
   </PropertyGroup>
+  <PropertyGroup>
+    <!-- 电视端组件的版本只写在 AndroidManifest.xml 里，这里读同一份文件，免得两处各写一个数字。 -->
+    <CompanionManifest>$(MSBuildProjectDirectory)\..\LightsOut.Monitor\AndroidManifest.xml</CompanionManifest>
+    <CompanionVersionCode>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(CompanionManifest)')), 'android:versionCode="(\d+)"').Groups[1].Value)</CompanionVersionCode>
+    <CompanionVersionName>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(CompanionManifest)')), 'android:versionName="([^"]+)"').Groups[1].Value)</CompanionVersionName>
+  </PropertyGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>CompanionVersionCode</_Parameter1>
+      <_Parameter2>$(CompanionVersionCode)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>CompanionVersionName</_Parameter1>
+      <_Parameter2>$(CompanionVersionName)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
   <ItemGroup>
     <MonitorJava Include="..\LightsOut.Monitor\*.java;..\LightsOut.Android\*.java"/>
     <PanelToolJava Include="..\LightsOut.PanelTool\*.java;..\LightsOut.Android\*.java"/>
