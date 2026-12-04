@@ -459,3 +459,14 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 限制：这台固件拒绝第三方应用转前台（`AppsRelaunchController: Refused to start foreground service`），所以服务以普通 started service 运行，靠无障碍绑定维持进程优先级；通知只在允许时出现。
 
 打包为 `LightsOut-0.4.71-win-x64`。电视端已装 1.17，四个条件（grant / 白名单 / 无障碍 / 服务）实测齐全；重启后的实际恢复能力还要等一次真正的关机验证。
+
+## 0.4.72 — 去掉前台通知，任务队列降级成兜底
+
+这台固件只给系统应用或厂商白名单（`MitvConfigParser.isAppInWhiteList(32, pkg)`）转前台，第三方永远拿不到，所以 `startForeground()` 每次启动都只是抛一次异常再被吞掉，留着的唯一产物是一条永远发不出去的通知。
+
+- 删掉 `GuardianService` 里的通知渠道、`startForeground()` 和全部 Notification 引用；服务只做两件事：跑检查、把兜底任务挂着。
+- 服务循环是唯一节拍器，每 `interval` 检查一次，值就是「检测间隔（秒）」里那个（默认 120，范围 30–3600）。
+- `GuardianJobService` 只在服务不在时干活：`onStartJob` 发现 `GuardianService.isRunning()` 就只补排下一次，不检查。改之前服务与队列各跑一遍，实际频率是设定值的两倍。
+- APK 1.18（versionCode 19），随包分发。
+
+打包为 `LightsOut-0.4.72-win-x64`。

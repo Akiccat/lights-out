@@ -9,13 +9,17 @@ import android.content.Context;
 import android.os.SystemClock;
 
 /**
- * Keeps wireless ADB reachable through the system job queue.
+ * The guardian's fallback entry, not its clock.
  *
- * This job is only one of the guardian's entries. A persisted job survives a restart while the
- * package is not stopped, but this firmware force-stops every third-party package when it powers
- * down, which cancels the queue outright. The boot receiver, the started service and the
- * accessibility binding are what bring the package back; this queue is what keeps checking in
- * between those events.
+ * {@link GuardianService} owns the cadence and runs the check itself; this queue is kept armed so
+ * that a process killed without a force-stop still has one path back. A run that finds the service
+ * alive only re-arms itself and does no work, which is what keeps the display from being checked
+ * twice per interval.
+ *
+ * A persisted job survives a restart while the package is not stopped, but this firmware
+ * force-stops every third-party package when it powers down, which cancels the queue outright. The
+ * boot receiver, the started service and the accessibility binding are what bring the package back
+ * in that case.
  *
  * There is no periodic job. A periodic job stores "one interval" as its next run time, so after a
  * restart the first pass waits a full period; measured on this display that was 28 minutes. A
@@ -48,6 +52,12 @@ public final class GuardianJobService extends JobService {
             if (active != null) {
                 // A cancelled worker may still be inside a firmware call. Never overlap passes.
                 if (stopped) armNext(this, id, AdbKeepAlive.interval(this));
+                return false;
+            }
+            // The service owns the cadence while it is alive. This run only refreshes the fallback
+            // slot, so the display is not checked twice per interval.
+            if (GuardianService.isRunning()) {
+                armNext(this, id, AdbKeepAlive.interval(this));
                 return false;
             }
             active = parameters;

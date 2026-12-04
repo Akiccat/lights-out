@@ -1,33 +1,30 @@
 package lightsout.monitor;
 
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.os.IBinder;
 import android.util.Log;
 
 /**
- * Keeps the guardian inside a live process.
+ * Keeps the guardian inside a live process and drives the periodic check.
  *
  * The job chain alone is not enough here: powering the display down force-stops every third-party
  * package, which cancels persisted jobs and leaves the package stopped until something starts it
- * again. A started service is one of the few states that comes back through the boot receiver and
- * the accessibility service, and it keeps the job queue armed as a second entry.
+ * again. A started service is one of the few states the boot receiver and the accessibility
+ * binding can bring back.
  *
- * This firmware refuses to promote a third-party service to foreground
- * ({@code AppsRelaunchController: Refused to start foreground service}), so the notification is
- * attempted and dropped rather than treated as a requirement. The accessibility binding already
- * keeps the process above the cached state.
+ * There is no notification and no foreground promotion. This firmware refuses to promote a
+ * third-party service ({@code AppsRelaunchController: Refused to start foreground service}), and
+ * the accessibility binding already holds the process above the cached state, so a notification
+ * would buy nothing.
+ *
+ * This thread owns the cadence. The job queue is kept armed only as a dead-man switch, so the
+ * display is not checked twice per interval.
  */
 public final class GuardianService extends Service {
     private static final String TAG = "LightsOutGuardian";
-    private static final String CHANNEL = "guardian";
-    private static final int NOTIFICATION = 1;
     private static volatile boolean running;
-    private Thread worker;
+    private static volatile Thread worker;
 
     /** Starts the service from anywhere that may run in the background. */
     static void start(Context context) {
@@ -36,28 +33,10 @@ public final class GuardianService extends Service {
         catch (RuntimeException refused) { Log.w(TAG, "Service start refused", refused); }
     }
 
-    @Override public void onCreate() {
-        super.onCreate();
-        NotificationManager manager = (NotificationManager)getSystemService(NOTIFICATION_SERVICE);
-        if (manager != null) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL, "ADB 保活",
-                    NotificationManager.IMPORTANCE_MIN);
-            channel.setShowBadge(false);
-            manager.createNotificationChannel(channel);
-        }
-        // The firmware rejects the promotion for third-party packages; a started service still
-        // keeps the process, so the refusal is not fatal.
-        try {
-            Notification.Builder builder = new Notification.Builder(this, CHANNEL)
-                    .setSmallIcon(android.R.drawable.stat_notify_sync)
-                    .setContentTitle("Lights Out")
-                    .setContentText("保持无线 ADB 可用")
-                    .setOngoing(true)
-                    .setOnlyAlertOnce(true);
-            startForeground(NOTIFICATION, builder.build());
-        } catch (RuntimeException refused) {
-            Log.w(TAG, "Foreground promotion refused", refused);
-        }
+    /** True while the check loop is actually alive in this process. */
+    static boolean isRunning() {
+        Thread thread = worker;
+        return running && thread != null && thread.isAlive();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
@@ -74,8 +53,8 @@ public final class GuardianService extends Service {
             try {
                 if (!AdbKeepAlive.enabled(this)) break;
                 AdbKeepAlive.check(this);
-                // The queue stays armed even while this service is alive, so a kill still leaves
-                // one path back into the process.
+                // Keeps the fallback queued. The job only takes over once this loop is gone, so a
+                // kill without a force-stop still leaves one path back into the package.
                 GuardianJobService.arm(this);
             } catch (Throwable ignored) {
                 // A failed pass is recorded by AdbKeepAlive itself; the loop must not die on it.
@@ -89,10 +68,11 @@ public final class GuardianService extends Service {
 
     @Override public void onDestroy() {
         running = false;
-        if (worker != null) worker.interrupt();
+        Thread thread = worker;
         worker = null;
+        if (thread != null) thread.interrupt();
         super.onDestroy();
     }
 
-    @Override public IBinder onBind(Intent intent) { return null; }
+    @Override public android.os.IBinder onBind(Intent intent) { return null; }
 }

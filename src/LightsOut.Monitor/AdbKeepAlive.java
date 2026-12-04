@@ -246,7 +246,7 @@ final class AdbKeepAlive {
         boolean working = result.contains("adbd=up");
         String line = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " " + result;
         synchronized (AdbKeepAlive.class) {
-            // 前台服务和任务链都会按时跑一遍，同一次健康状态不必记两行。
+            // 服务循环和兜底任务都可能走到这里，同一次健康状态不必记两行。
             long now = System.currentTimeMillis();
             if (result.equals(preferences.getString(LAST, "")) &&
                     now - preferences.getLong(LAST_AT, 0) < 55_000L) return;
