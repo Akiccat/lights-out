@@ -527,3 +527,26 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 注：待机 force-stop 是固件行为，包内改不掉；有了界面之后，恢复路径变成“电视待机回来 → 点一下电视上的 Lights Out → 电脑端几秒后能连”。
 
 打包为 `LightsOut-0.4.75-win-x64`，APK 1.20（versionCode 21）。
+
+## 0.4.76 — 找到固件自己的待机豁免名单
+
+上一版结论“force-stop 无法避免”是错的。反汇编 `services.jar` 后确认：
+
+`MitvActivityManagerService.killAllThirdAppSkipFgPkg` 里有两条豁免：
+
+1. `MitvConfigParser.isAppInWhiteList(0x08000000, pkg)` → 日志 `Skip kill ... because of white str bg apps`
+2. `strKillWhiteList.contains(pkg)` → 日志 `in strKillWhiteList`
+
+`strKillWhiteList` 在 systemReady 时从 **`Settings.System` 的 `str_killbackgroud_pkg_white_list`**（逗号分隔包名）读入，另外硬编码 `com.xiaomi.mitv.light`。这个键普通安装就能写，不需要 root。
+
+上游那套 `setprop persist.appcontrol_w_mask -134250497` 是另一条路：`-134250497` = `0xF7FF7FFF`，正好清掉 bit27（`0x08000000`），使第 1 条对所有应用都返回“在白名单”，属于整机级豁免。我们只把自己写进第 2 条，范围小得多。
+
+本机实测：`str_killbackgroud_pkg_white_list` 为 `null`、两个掩码都为空，所以从未进过任何名单。
+
+改动：
+
+- `ConfigureAsync` 新增 `EnsureKillExemptAsync()`：读现有名单、追加 `lightsout.monitor`、写回并复核（不覆盖已有条目）。
+- `HealthAsync` 增加第 5 项 `KillExempt`，「恢复能力」会显示“不在待机豁免名单”，安装组件或点「修复保活」时自动补。
+- 该键只在 systemReady 读一次，**改完要重启电视一次才生效**。
+
+打包为 `LightsOut-0.4.76-win-x64`。

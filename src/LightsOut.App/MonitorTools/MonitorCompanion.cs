@@ -7,6 +7,8 @@ internal static class MonitorCompanion
     private const string Uri = "content://lightsout.monitor.control";
     internal static string Package => Path.Combine(AppContext.BaseDirectory, "Assets", "LightsOut.Monitor.apk");
     internal const string PackageId = "lightsout.monitor";
+    /// <summary>Settings.System key the firmware reads once at start to skip packages when it kills background apps.</summary>
+    internal const string KillExemptKey = "str_killbackgroud_pkg_white_list";
     internal const string AccessibilityService = "lightsout.monitor/lightsout.monitor.AdbGuardianAccessibilityService";
 
     internal static async Task<bool> InstalledAsync(MonitorAdb adb, CancellationToken token)
@@ -178,13 +180,35 @@ internal static class MonitorCompanion
             : current + ":" + AccessibilityService;
         await adb.ShellAsync(["settings", "put", "secure", "enabled_accessibility_services", services], token);
         await adb.ShellAsync(["settings", "put", "secure", "accessibility_enabled", "1"], token);
+        await EnsureKillExemptAsync(adb, token);
         // First contact starts the service and arms the job queue.
         await CallGuardianAsync(adb, "guardian", null, token);
         return await HealthAsync(adb, token);
     }
 
     /// <summary>
-    /// Reads the four states that decide whether the guardian can come back on its own.
+    /// Adds this package to the firmware's standby kill list.
+    ///
+    /// MitvActivityManagerService.killAllThirdAppSkipFgPkg keeps anything listed in Settings.System
+    /// "str_killbackgroud_pkg_white_list" (comma separated), and reads that key once at system
+    /// start, so an entry only takes effect after the display restarts. This is the one exemption
+    /// a normal install can reach; the other path is a build-wide property mask.
+    /// </summary>
+    internal static async Task<bool> EnsureKillExemptAsync(MonitorAdb adb, CancellationToken token)
+    {
+        var current = (await adb.ShellAsync(["settings", "get", "system", KillExemptKey], token)).Trim();
+        var packages = current is "" or "null"
+            ? []
+            : current.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).ToList();
+        if (packages.Contains(PackageId, StringComparer.Ordinal)) return true;
+        packages.Add(PackageId);
+        await adb.ShellAsync(["settings", "put", "system", KillExemptKey, string.Join(",", packages)], token);
+        var stored = (await adb.ShellAsync(["settings", "get", "system", KillExemptKey], token)).Trim();
+        return stored.Split(',', StringSplitOptions.TrimEntries).Contains(PackageId, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Reads the states that decide whether the guardian can come back on its own.
     /// </summary>
     internal static async Task<CompanionHealth> HealthAsync(MonitorAdb adb, CancellationToken token)
     {
@@ -192,6 +216,7 @@ internal static class MonitorCompanion
             "printf '__A__=%s\\n' \"$(settings get secure enabled_accessibility_services)\"; " +
             "printf '__W__=%s\\n' \"$(dumpsys deviceidle whitelist | grep -c lightsout.monitor)\"; " +
             "printf '__S__=%s\\n' \"$(dumpsys activity services lightsout.monitor | grep -c GuardianService)\"; " +
+            "printf '__K__=%s\\n' \"$(settings get system str_killbackgroud_pkg_white_list)\"; " +
             "printf '__U__=%s\\n' \"$(dumpsys package lightsout.monitor | grep 'User 0:' | head -n 1)\"";
         var raw = await adb.ShellAsync([script], token);
         var values = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -203,8 +228,10 @@ internal static class MonitorCompanion
         bool accessibility = (values.GetValueOrDefault("__A__") ?? "").Split(':').Contains(AccessibilityService, StringComparer.Ordinal);
         bool whitelisted = int.TryParse(values.GetValueOrDefault("__W__"), out var white) && white > 0;
         bool service = int.TryParse(values.GetValueOrDefault("__S__"), out var running) && running > 0;
+        bool killExempt = (values.GetValueOrDefault("__K__") ?? "")
+            .Split(',', StringSplitOptions.TrimEntries).Contains(PackageId, StringComparer.Ordinal);
         bool stopped = (values.GetValueOrDefault("__U__") ?? "").Contains("stopped=true", StringComparison.Ordinal);
-        return new CompanionHealth(accessibility, whitelisted, service, stopped);
+        return new CompanionHealth(accessibility, whitelisted, service, killExempt, stopped);
     }
 
     private static async Task<Dictionary<string, string>> CallGuardianAsync(MonitorAdb adb, string method, string? setting, CancellationToken token)
@@ -251,14 +278,15 @@ internal static class MonitorCompanion
     }
 
     /// <summary>The states that let the guardian come back without help.</summary>
-    internal sealed record CompanionHealth(bool Accessibility, bool Whitelisted, bool Service, bool Stopped)
+    internal sealed record CompanionHealth(bool Accessibility, bool Whitelisted, bool Service, bool KillExempt, bool Stopped)
     {
-        internal bool Ok => Accessibility && Whitelisted && Service && !Stopped;
+        internal bool Ok => Accessibility && Whitelisted && Service && KillExempt && !Stopped;
 
         internal string Describe()
         {
-            if (Ok) return "齐全（待机被系统停止后，打开一次电视端界面即可恢复）";
+            if (Ok) return "齐全，待机时不会被系统清掉";
             List<string> missing = [];
+            if (!KillExempt) missing.Add("不在待机豁免名单，待机仍会被系统停止（改完要重启电视一次）");
             if (Stopped) missing.Add("被系统停止，打开一次电视端界面即可恢复");
             if (!Service) missing.Add("常驻服务未运行");
             if (!Accessibility) missing.Add("无障碍未启用（打开电视端界面会写回）");
