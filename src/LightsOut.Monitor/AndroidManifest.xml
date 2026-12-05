@@ -1,5 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-          package="lightsout.monitor" android:versionCode="21" android:versionName="1.20">
+          package="lightsout.monitor" android:versionCode="24" android:versionName="1.23">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34"/>
     <!-- Required for setPersisted(true): the system re-queues the guardian job after a restart. -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -9,9 +9,9 @@
     <!-- Granted once over ADB; lets the guardian write the developer switches at boot. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
     <application android:label="Lights Out 显示器控制" android:allowBackup="false">
-        <uses-library android:name="com.xiaomi.mitv.api" android:required="false"/>
-        <uses-library android:name="mitvmiddlewareimpl" android:required="true"/>
-        <uses-library android:name="com.mitv.mtvapiclientwrapper" android:required="false"/>
+        <!-- 画面与 HDR 走 PanelTool jar（由 TvService 以系统身份启动），本 APK 不再加载任何
+             vendor 库。原先那三条 uses-library 只为已删除的 PanelControl 而存在，其中
+             mitvmiddlewareimpl 还是 required="true"，会白挡掉没有它的机型。 -->
         <!-- 待机时固件会 force-stop 全部第三方应用，包进入 stopped，广播和任务都收不到。
              唯一还能由用户触发的是这个界面：打开它就清掉 stopped、写回无障碍、拉起服务。 -->
         <activity android:name=".MainActivity" android:exported="true"

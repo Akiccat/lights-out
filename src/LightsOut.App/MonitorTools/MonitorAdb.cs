@@ -44,8 +44,14 @@ internal sealed class MonitorAdb : IDisposable
     }
 
     public string? Device { get; private set; }
+    /// <summary>
+    /// 显示器自己的序列号，是这台设备唯一不会变的东西。IP 由 DHCP 给、Wi-Fi 的 MAC 每次重启
+    /// 都可能随机化，两者都不能用来认设备，所以重连时以序列号为准。
+    /// </summary>
+    public string? Serial { get; private set; }
     public static bool Installed => File.Exists(Adb);
     public static string AddressFile => Path.Combine(Root, "address.json");
+    public static string IdentityFile => Path.Combine(Root, "identity.json");
 
     public static async Task InstallAsync(CancellationToken token)
     {
@@ -246,6 +252,7 @@ internal sealed class MonitorAdb : IDisposable
         var target = Address(address, 5555);
         InvalidateCapabilities();
         Device = null;
+        Serial = null;
         await EnsureServerAsync(token);
         var reply = await RunAsync(["connect", target], token, timeoutSeconds: waitForAuthorization ? 18 : 5);
         if (!reply.Contains("connected to " + target, StringComparison.OrdinalIgnoreCase) &&
@@ -260,7 +267,27 @@ internal sealed class MonitorAdb : IDisposable
             timeoutSeconds: waitForAuthorization ? 18 : 5);
         if (string.IsNullOrWhiteSpace(model)) throw new IOException("连接成功，但显示器没有返回型号。");
         Device = target;
+        // 序列号读不到不算失败：旧固件可能把它藏起来，此时只当作“不知道是谁”，仍允许连接。
+        try
+        {
+            var serial = (await RunAsync(["-s", target, "shell", "getprop", "ro.serialno"], token, timeoutSeconds: 5)).Trim();
+            if (serial.Length is > 0 and < 64 && serial.All(char.IsAsciiLetterOrDigit)) Serial = serial;
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { }
         return model;
+    }
+
+    /// <summary>Removes one endpoint from this machine's adb server without stopping the server.</summary>
+    public async Task DisconnectAsync(string target, CancellationToken token)
+    {
+        try { await RunAsync(["disconnect", target], token, timeoutSeconds: 5); }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { }
+        if (string.Equals(Device, target, StringComparison.OrdinalIgnoreCase))
+        {
+            Device = null;
+            Serial = null;
+            InvalidateCapabilities();
+        }
     }
 
     public async Task PairAsync(string address, string code, CancellationToken token)
@@ -322,6 +349,7 @@ internal sealed class MonitorAdb : IDisposable
         InvalidateCapabilities();
         PanelToolDeployed = PanelForwarded = PanelResident = false;
         Device = null;
+        Serial = null;
         // Also clean up if assignment to the job failed.
         try { if (server != null) StopProcess(server); }
         finally { job?.Dispose(); job = null; server?.Dispose(); server = null; }

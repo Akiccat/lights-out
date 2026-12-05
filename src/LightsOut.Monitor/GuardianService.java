@@ -66,7 +66,7 @@ public final class GuardianService extends Service {
             } catch (Throwable ignored) {
                 // A failed pass is recorded by AdbKeepAlive itself; the loop must not die on it.
             }
-            try { Thread.sleep(Math.max(30_000L, AdbKeepAlive.interval(this))); }
+            try { Thread.sleep(AdbKeepAlive.interval(this)); }
             catch (InterruptedException stop) { Thread.currentThread().interrupt(); break; }
         }
         running = false;

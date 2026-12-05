@@ -9,8 +9,9 @@ import lightsout.runtime.ProcessDeadline;
 import android.provider.Settings;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
-import java.net.ServerSocket;
+import java.net.Socket;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -39,7 +40,12 @@ final class AdbKeepAlive {
     private static final String HISTORY = "history";
     private static final String ENABLED = "enabled";
     private static final String INTERVAL = "interval";
-    private static final int HISTORY_LIMIT = 10;
+    private static final String BOOT_AT = "bootAt";
+    private static final String BOOT_ACTION = "bootAction";
+    private static final String BOOT_COUNT = "bootCount";
+    private static final String RESTORE_AT = "restoreAt";
+    private static final String RESTORE_COUNT = "restoreCount";
+    private static final int HISTORY_LIMIT = 20;
     /** Default gap between passes once the daemon is up; also what a restart waits for. */
     static final int DEFAULT_INTERVAL = 120;
     static final int MIN_INTERVAL = 30;
@@ -54,18 +60,26 @@ final class AdbKeepAlive {
 
     private AdbKeepAlive() { }
 
-    /** True when something already listens on the ADB port, which means adbd is running. */
-    static synchronized boolean listening() {
-        try (ServerSocket probe = new ServerSocket()) {
-            probe.setReuseAddress(true);
-            probe.bind(new InetSocketAddress("127.0.0.1", PORT));
+    /**
+     * True when a client can actually reach the ADB port, which means adbd is serving.
+     *
+     * 早先的写法是反过来：自己 {@code bind()} 5555，绑不上就当作 adbd 在听。在这个固件上这是
+     * 假阳性——SELinux 把 5555 归进 adb_port，应用名去 bind 一定被拒（EACCES 归到 IOException），
+     * 于是每一轮都报“端口正常”，自愈逻辑一次也没跑过（2026-12-05 实测：adbd 在开机后 268 秒
+     * 才由手动开关拉起，而组件在开机后 43 秒就记录了 adbd=up）。
+     *
+     * 现在改成真的建立一次连接：连得上才算在听。连接后立即关闭，adbd 只会丢掉一个空会话。
+     *
+     * 这里不能加类锁：探测本身不碰任何共享状态，而 record() 写 SharedPreferences 时要拿同一把
+     * 锁，界面线程每两秒探测一次就会被一次保活写入卡住。
+     */
+    static boolean listening() {
+        try (Socket probe = new Socket()) {
+            probe.connect(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), PORT), 500);
+            return true;
+        } catch (Throwable unreachable) {
+            // 拒绝、超时、以及没有网络权限都算“没有可用的 daemon”，此时才允许去恢复。
             return false;
-        } catch (IOException occupied) {
-            return true;
-        } catch (RuntimeException denied) {
-            // Cannot probe without the socket permission; assume it is fine rather than restart
-            // the daemon on every check.
-            return true;
         }
     }
 
@@ -148,8 +162,47 @@ final class AdbKeepAlive {
             long since = preferences.getLong(SINCE, 0);
             if (since > 0) text.append(" since=").append(age(since));
         }
+        long bootAt = preferences.getLong(BOOT_AT, 0);
+        if (bootAt > 0) {
+            text.append(" boot=").append(age(bootAt)).append('/').append(preferences.getString(BOOT_ACTION, "?"));
+            text.append('#').append(preferences.getInt(BOOT_COUNT, 0));
+        }
+        long restoreAt = preferences.getLong(RESTORE_AT, 0);
+        if (restoreAt > 0) text.append(" restore=").append(age(restoreAt)).append('#').append(preferences.getInt(RESTORE_COUNT, 0));
         text.append(" last=").append(preferences.getString(LAST, "never"));
         return text.toString();
+    }
+
+    /**
+     * Records that a boot broadcast actually reached this package.
+     *
+     * 这一条是区分“保活真的生效”和“看起来生效”的唯一证据：固件 force-stop 之后包会进入 stopped，
+     * 而 stopped 的包收不到隐式广播，所以只要这里留下了记录，就说明关机时没有被停掉。
+     */
+    static void markBoot(Context context, String action) {
+        Context app = context.getApplicationContext();
+        if (app == null) return;
+        String label = "boot " + shortAction(action);
+        SharedPreferences preferences = preferences(app);
+        synchronized (AdbKeepAlive.class) {
+            SharedPreferences.Editor editor = preferences.edit();
+            editor.putLong(BOOT_AT, System.currentTimeMillis());
+            editor.putString(BOOT_ACTION, shortAction(action));
+            editor.putInt(BOOT_COUNT, preferences.getInt(BOOT_COUNT, 0) + 1);
+            editor.putString(HISTORY, push(preferences.getString(HISTORY, ""), timestamp() + " " + label));
+            editor.apply();
+        }
+    }
+
+    /** 只保留 action 的最后一段，完整名字太长，历史里放不下。 */
+    private static String shortAction(String action) {
+        if (action == null || action.isEmpty()) return "?";
+        int dot = action.lastIndexOf('.');
+        return dot < 0 ? action : action.substring(dot + 1);
+    }
+
+    private static String timestamp() {
+        return new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
     }
 
     /** The most recent passes, oldest first, separated by a pipe. */
@@ -257,6 +310,11 @@ final class AdbKeepAlive {
             if (working) {
                 editor.putInt(FAILURES, 0);
                 editor.remove(SINCE);
+                // 恢复成功单独记一笔：历史只留最近 20 条，翻两天就看不到自愈有没有跑过了。
+                if (result.contains("switches=ok")) {
+                    editor.putLong(RESTORE_AT, now);
+                    editor.putInt(RESTORE_COUNT, preferences.getInt(RESTORE_COUNT, 0) + 1);
+                }
             } else if (!result.startsWith("probe=")) {
                 int failures = preferences.getInt(FAILURES, 0) + 1;
                 editor.putInt(FAILURES, failures);

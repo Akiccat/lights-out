@@ -78,15 +78,13 @@
                     <Grid x:Name="TargetPlate">
                         <local:PanelContour Face="{StaticResource Face}" Rim="{StaticResource Edge}"/>
                         <StackPanel Padding="20,15,20,17" Spacing="10">
-                            <Grid>
-                                <TextBlock Text="应用目标" VerticalAlignment="Center" Style="{StaticResource SectionHeading}"/>
-                                <Button x:Name="RefreshButton" HorizontalAlignment="Right" Padding="12,4" Click="Refresh_Click" CornerRadius="16">
-                                    <StackPanel Orientation="Horizontal" Spacing="6"><FontIcon Glyph="&#xE72C;" FontSize="12"/><TextBlock Text="刷新"/></StackPanel>
-                                </Button>
-                            </Grid>
+                            <TextBlock Text="应用目标" Style="{StaticResource SectionHeading}"/>
                             <ComboBox x:Name="Games" Header="游戏窗口" PlaceholderText="选择窗口模式的游戏" HorizontalAlignment="Stretch"
-                                      ToolTipService.ToolTip="应用前请先在游戏中切换到窗口模式" SelectionChanged="Edited"/>
-                            <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch" SelectionChanged="DisplayChanged"/>
+                                      ToolTipService.ToolTip="应用前请先在游戏中切换到窗口模式；点开列表时会重新扫描窗口"
+                                      DropDownOpened="GamesDropDownOpened" SelectionChanged="Edited"/>
+                            <ComboBox x:Name="Displays" Header="目标显示器" HorizontalAlignment="Stretch"
+                                      ToolTipService.ToolTip="点开列表时会重新扫描显示器"
+                                      DropDownOpened="DisplaysDropDownOpened" SelectionChanged="DisplayChanged"/>
                             <Grid ColumnSpacing="8">
                                 <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="74"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <TextBlock Text="显示器对角线" VerticalAlignment="Center" Foreground="{StaticResource Muted}"/>
@@ -155,7 +153,7 @@
                                     <ComboBoxItem Tag="ExactFit" Content="按比例铺满 · 严格比例"/>
                                     <ComboBoxItem Tag="Custom" Content="固定像素"/>
                                 </ComboBox>
-                                <Grid ColumnSpacing="10">
+                                <Grid x:Name="SizeGrid" ColumnSpacing="10">
                                     <Grid.ColumnDefinitions><ColumnDefinition x:Name="InchesColumn" Width="*"/><ColumnDefinition/></Grid.ColumnDefinitions>
                                     <TextBox x:Name="TargetInches" Header="目标画面对角线 (英寸)" TextChanged="SizeEdited"/>
                                     <ComboBox x:Name="RatioChoice" Grid.Column="1" Header="宽高比" HorizontalAlignment="Stretch" SelectionChanged="RatioChanged"/>

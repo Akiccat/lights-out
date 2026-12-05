@@ -13,6 +13,8 @@ internal static class SessionCoordinator
     {
         using var lease = SessionStore.Lock("host.lock");
         using (SessionStore.Lock("guardian.lock")) { }
+        // 崩溃留下的记录会挡住新会话，先清掉已经不可能还原的那批。
+        SessionStore.Prune(TimeSpan.FromDays(7));
         var pending = SessionStore.Pending();
         if (pending.Count != 0)
             throw new InvalidOperationException($"存在待处理恢复记录，请先运行 recover --session {pending[0]:N}。");

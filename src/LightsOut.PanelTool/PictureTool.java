@@ -1,11 +1,6 @@
 import lightsout.runtime.ProcessDeadline;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Minimal picture bridge for the MediaTek panel APIs that a plain application cannot load.
@@ -27,9 +22,6 @@ import java.nio.charset.StandardCharsets;
  */
 public final class PictureTool {
     private static final int READ_TIMEOUT_MILLIS = 2500;
-    private static final String CONFIG_JAR = "/system/framework/mitvmiddlewareimpl.jar";
-    private static final String CONFIG_APK = "/system_ext/priv-app/TvServices/TvServices.apk";
-    private static final String NATIVE_LIBS = "/vendor/lib64:/system/lib64:/system_ext/lib64";
 
     private static Method configGet;
     private static Method configSet;
@@ -51,7 +43,7 @@ public final class PictureTool {
         String output = args.length > 0 ? args[args.length - 1] : "/sdcard/lightsout-picture.txt";
         try {
             if (args.length >= 3 && "daemon".equals(args[0])) {
-                PanelDaemon.serve(number(args, 1, PanelDaemon.Port), output);
+                PanelDaemon.serve(PanelIo.number(args, 1, PanelDaemon.Port), output);
                 return;
             }
             if (args.length < 2) {
@@ -68,7 +60,7 @@ public final class PictureTool {
                 }
             }
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + PanelIo.describe(failure));
         }
     }
 
@@ -83,10 +75,10 @@ public final class PictureTool {
             }
             if ("set".equals(args[0])) {
                 loadConfig();
-                int value = number(args, 2, -1);
+                int value = PanelIo.number(args, 2, -1);
                 // Some switches are written with their own update flag; the menu uses 3 for most
                 // values and 1 for the ambient light switch.
-                int update = args.length >= 4 ? number(args, 3, 3) : 3;
+                int update = args.length >= 4 ? PanelIo.number(args, 3, 3) : 3;
                 int status = (Integer) configSet.invoke(null, -1, args[1], value, update);
                 String statusField = " status=" + status;
                 return "applied=" + readBack(args[1], "applied=?" + statusField) + statusField;
@@ -98,8 +90,8 @@ public final class PictureTool {
             }
             if ("colorGains".equals(args[0])) {
                 loadFactory();
-                int red = number(args, 1, 1024), green = number(args, 2, 1024), blue = number(args, 3, 1024);
-                Object data = colorData.newInstance(clamp(red, 524, 1524), clamp(green, 524, 1524), clamp(blue, 524, 1524),
+                int red = PanelIo.number(args, 1, 1024), green = PanelIo.number(args, 2, 1024), blue = PanelIo.number(args, 3, 1024);
+                Object data = colorData.newInstance(PanelIo.clamp(red, 524, 1524), PanelIo.clamp(green, 524, 1524), PanelIo.clamp(blue, 524, 1524),
                         1024, 1024, 1024);
                 int status = (Integer) writeGains.invoke(display, userTemperature, data, 0);
                 return "status=" + status + " red=" + red + " green=" + green + " blue=" + blue;
@@ -107,9 +99,9 @@ public final class PictureTool {
             if ("ramp".equals(args[0])) {
                 loadConfig();
                 String key = args[1];
-                int from = number(args, 2, 0), target = number(args, 3, from);
-                int step = Math.max(1, number(args, 4, 1));
-                int pause = clamp(number(args, 5, 0), 0, 1000);
+                int from = PanelIo.number(args, 2, 0), target = PanelIo.number(args, 3, from);
+                int step = Math.max(1, PanelIo.number(args, 4, 1));
+                int pause = PanelIo.clamp(PanelIo.number(args, 5, 0), 0, 1000);
                 int applied = ramp(key, from, target, step, pause);
                 return "applied=" + applied + " target=" + target;
             }
@@ -117,7 +109,7 @@ public final class PictureTool {
         } catch (ReadTimeout timeout) {
             throw timeout;
         } catch (Throwable failure) {
-            return "error=" + describe(failure);
+            return "error=" + PanelIo.describe(failure);
         }
     }
 
@@ -129,7 +121,7 @@ public final class PictureTool {
     /// </summary>
     private static void loadConfig() throws Exception {
         if (configGet != null) return;
-        ClassLoader loader = vendorLoader();
+        ClassLoader loader = PanelLoader.vendor();
         Class<?> nativeClass = loader.loadClass("com.mediatek.twoworlds.tv.TVNative");
         configGet = nativeClass.getDeclaredMethod("getConfigValue_native", int.class, String.class);
         configGet.setAccessible(true);
@@ -139,7 +131,7 @@ public final class PictureTool {
 
     private static void loadFactory() throws Exception {
         if (writeGains != null) return;
-        ClassLoader loader = vendorLoader();
+        ClassLoader loader = PanelLoader.vendor();
         Class<?> displayClass = loader.loadClass("com.mediatek.twoworlds.factory.MtkTvFApiDisplay");
         display = displayClass.getMethod("getInstance").invoke(null);
         Class<?> temperatureClass = loader.loadClass(
@@ -148,10 +140,6 @@ public final class PictureTool {
         Class<?> dataClass = loader.loadClass("com.mediatek.twoworlds.factory.common.MtkTvFApiDisplayTypes$ColorTempData");
         colorData = dataClass.getConstructor(int.class, int.class, int.class, int.class, int.class, int.class);
         writeGains = displayClass.getMethod("setWbGainOffsetEx", temperatureClass, dataClass, int.class);
-    }
-
-    private static ClassLoader vendorLoader() throws Exception {
-        return PanelLoader.vendor();
     }
 
     // Only one command runs at a time. If native code misses the deadline, the caller
@@ -169,7 +157,8 @@ public final class PictureTool {
         return holder[0] == null ? "?" : holder[0];
     }
 
-    private static int ramp(String key, int from, int target, int stepSize, int stepMillis) throws Exception {        int value = from;
+    private static int ramp(String key, int from, int target, int stepSize, int stepMillis) throws Exception {
+        int value = from;
         int step = target >= from ? stepSize : -stepSize;
         while (true) {
             configSet.invoke(null, -1, key, value, 3);
@@ -178,34 +167,6 @@ public final class PictureTool {
             if ((step > 0 && next > target) || (step < 0 && next < target)) next = target;
             value = next;
             if (stepMillis > 0) Thread.sleep(stepMillis);
-        }
-    }
-
-    private static int number(String[] args, int index, int fallback) {
-        if (index >= args.length) return fallback;
-        try { return Integer.parseInt(args[index]); } catch (NumberFormatException invalid) { return fallback; }
-    }
-
-    private static int clamp(int value, int low, int high) {
-        return Math.max(low, Math.min(high, value));
-    }
-
-    private static String describe(Throwable failure) {
-        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-        String message = cause.getMessage();
-        return cause.getClass().getSimpleName() + (message == null ? "" : ":" + message.replace('\n', ' '));
-    }
-
-    private static void write(String path, String text) {
-        File file = new File(path);
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        try (BufferedWriter writer = new BufferedWriter(
-                new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-            writer.write(text);
-            writer.flush();
-        } catch (Exception ignored) {
-            // The caller reports a missing result.
         }
     }
 }

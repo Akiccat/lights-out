@@ -1,10 +1,5 @@
 import lightsout.runtime.ProcessDeadline;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Switches the television's audio output.
@@ -40,7 +35,7 @@ public final class SoundTool {
             // The last argument is the result file; the command itself does not need it.
             PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + PanelIo.describe(failure));
         }
     }
 
@@ -78,7 +73,7 @@ public final class SoundTool {
             }
             return state + " confirmed=" + (confirmed ? 1 : 0);
         } catch (Throwable failure) {
-            return "error=" + describe(failure);
+            return "error=" + PanelIo.describe(failure);
         }
     }
 
@@ -210,25 +205,6 @@ public final class SoundTool {
                 try { return Integer.parseInt(token.substring(equals + 1)); } catch (NumberFormatException invalid) { return -1; }
         }
         return -1;
-    }
-
-    private static String describe(Throwable failure) {
-        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-        String message = cause.getMessage();
-        return cause.getClass().getSimpleName() + (message == null ? "" : ":" + message.replace('\n', ' '));
-    }
-
-    private static void write(String path, String text) {
-        File file = new File(path);
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        try (BufferedWriter writer = new BufferedWriter(
-                new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-            writer.write(text);
-            writer.flush();
-        } catch (Exception ignored) {
-            // The caller reports a missing result.
-        }
     }
 
     /** Binder transactions to TvService, which stores and announces the chosen device. */

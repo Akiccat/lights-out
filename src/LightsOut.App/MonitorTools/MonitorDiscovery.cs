@@ -9,11 +9,20 @@ using System.Xml.Linq;
 
 namespace LightsOut.App.MonitorTools;
 
-internal sealed record NetworkDisplay(IPAddress Address, string Name, int Port)
+internal sealed record NetworkDisplay(IPAddress Address, string Name, int Port, string? Serial = null)
 {
     internal const int DefaultPort = 5555;
     public string Endpoint => Port == DefaultPort ? Address.ToString() : $"{Address}:{Port}";
     public override string ToString() => $"{Name} · {Endpoint}";
+
+    /// <summary>
+    /// SSDP 的 USN 里带着设备 UUID，小米设备把序列号写进了前 17 位（例如 uuid:76226171-6000-2117-
+    /// 0000-48BC0E72B7CA 对应 ro.serialno=76226171600021170）。所以还没连上 ADB 也能先认出是谁，
+    /// 不必依赖会随重启变化的 MAC。
+    /// </summary>
+    public bool MatchesSerial(string? serial) =>
+        serial is { Length: >= 8 } && Serial is { Length: >= 8 } &&
+        Serial.StartsWith(serial, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>
@@ -24,6 +33,9 @@ internal sealed record NetworkDisplay(IPAddress Address, string Name, int Port)
 internal static class MonitorDiscovery
 {
     private sealed record MdnsEntry(IPAddress Address, int Port, string Name);
+
+    /// <summary>SSDP 应答里能拿到的两样东西：显示名（来自 description.xml）和 UUID（含序列号）。</summary>
+    private sealed record SsdpDevice(string? Name, string? Serial);
 
     public static async Task<NetworkDisplay[]> FindAsync(MonitorAdb? adb, CancellationToken token)
     {
@@ -56,9 +68,15 @@ internal static class MonitorDiscovery
         foreach (var pair in endpoints)
         {
             string? name = null;
-            if (!named.TryGetValue(pair.Key, out name) || string.IsNullOrWhiteSpace(name))
+            string? serial = null;
+            if (named.TryGetValue(pair.Key, out var ssdp))
+            {
+                name = ssdp.Name;
+                serial = ssdp.Serial;
+            }
+            if (string.IsNullOrWhiteSpace(name))
                 name = await HostNameAsync(pair.Key, token).ConfigureAwait(false);
-            displays.Add(new NetworkDisplay(pair.Key, name ?? "显示设备", pair.Value));
+            displays.Add(new NetworkDisplay(pair.Key, name ?? "显示设备", pair.Value, serial));
         }
         return displays.OrderBy(d => d.Name, StringComparer.CurrentCulture)
             .ThenBy(d => d.Address.ToString(), StringComparer.Ordinal).ToArray();
@@ -84,14 +102,18 @@ internal static class MonitorDiscovery
             }
             return entries.ToArray();
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException && !token.IsCancellationRequested)
+        // 只吞扫描自己的超时；调用方取消要让出去，否则一次普通的断开就会在这里变成异常。
+        // or 是模式组合子、优先级高于 &&，不写括号就成不了「三类里任一，且不是外部取消」。
+        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException
+            && !token.IsCancellationRequested)
         { return []; }
     }
 
-    private static async Task<Dictionary<IPAddress, string>> SsdpNamesAsync(
+    private static async Task<Dictionary<IPAddress, SsdpDevice>> SsdpNamesAsync(
         List<(IPAddress Local, IPAddress[] Hosts)> networks, CancellationToken token)
     {
         var locations = new ConcurrentDictionary<IPAddress, Uri>();
+        var serials = new ConcurrentDictionary<IPAddress, string>();
         using var scan = CancellationTokenSource.CreateLinkedTokenSource(token);
         scan.CancelAfter(TimeSpan.FromSeconds(4));
         try
@@ -99,8 +121,11 @@ internal static class MonitorDiscovery
             await Parallel.ForEachAsync(networks, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = scan.Token },
                 async (network, ct) =>
                 {
-                    foreach (var pair in await SearchAsync(network.Local, ct).ConfigureAwait(false))
-                        locations.TryAdd(pair.Key, pair.Value);
+                    foreach (var found in await SearchAsync(network.Local, ct).ConfigureAwait(false))
+                    {
+                        locations.TryAdd(found.Key, found.Value.Location);
+                        if (found.Value.Serial is { Length: > 0 } serial) serials.TryAdd(found.Key, serial);
+                    }
                 }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
@@ -125,37 +150,60 @@ internal static class MonitorDiscovery
                         if (!string.IsNullOrWhiteSpace(value)) names[pair.Key] = value;
                     }
                     catch (Exception ex) when (ex is HttpRequestException or XmlException
-                        || ex is OperationCanceledException && !ct.IsCancellationRequested) { }
+                        || (ex is OperationCanceledException && !ct.IsCancellationRequested)) { }
                 }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-        return new Dictionary<IPAddress, string>(names);
+
+        var devices = new Dictionary<IPAddress, SsdpDevice>();
+        foreach (var ip in locations.Keys.Concat(serials.Keys).Distinct())
+            devices[ip] = new SsdpDevice(names.GetValueOrDefault(ip), serials.GetValueOrDefault(ip));
+        return devices;
     }
 
-    private static async Task<Dictionary<IPAddress, Uri>> SearchAsync(IPAddress local, CancellationToken token)
+    private static async Task<Dictionary<IPAddress, (Uri Location, string? Serial)>> SearchAsync(IPAddress local, CancellationToken token)
     {
-        var devices = new Dictionary<IPAddress, Uri>();
+        var devices = new Dictionary<IPAddress, (Uri Location, string? Serial)>();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(3));
         try
         {
             using var udp = new UdpClient(new IPEndPoint(local, 0));
             udp.Client.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
-            const string query = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n";
-            await udp.SendAsync(Encoding.ASCII.GetBytes(query), new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1900), timeout.Token);
+            // MediaRenderer 只在渲染服务运行时应答；rootdevice 通常一直在，两条都问能多认到一些设备。
+            foreach (var search in new[] { "urn:schemas-upnp-org:device:MediaRenderer:1", "upnp:rootdevice" })
+            {
+                var query = "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: " + search + "\r\n\r\n";
+                await udp.SendAsync(Encoding.ASCII.GetBytes(query), new IPEndPoint(IPAddress.Parse("239.255.255.250"), 1900), timeout.Token);
+            }
             while (!timeout.IsCancellationRequested && devices.Count < 128)
             {
                 var reply = await udp.ReceiveAsync(timeout.Token);
-                var location = Encoding.ASCII.GetString(reply.Buffer).Split("\r\n")
-                    .FirstOrDefault(line => line.StartsWith("location:", StringComparison.OrdinalIgnoreCase));
-                if (location != null && Uri.TryCreate(location[9..].Trim(), UriKind.Absolute, out var uri) &&
-                    uri.Scheme == "http" && IPAddress.TryParse(uri.Host, out var ip) && ip.Equals(reply.RemoteEndPoint.Address))
-                    devices.TryAdd(ip, uri);
+                var text = Encoding.ASCII.GetString(reply.Buffer);
+                var location = text.Split("\r\n").FirstOrDefault(line => line.StartsWith("location:", StringComparison.OrdinalIgnoreCase));
+                var usn = text.Split("\r\n").FirstOrDefault(line => line.StartsWith("usn:", StringComparison.OrdinalIgnoreCase));
+                if (location == null || !Uri.TryCreate(location[9..].Trim(), UriKind.Absolute, out var uri) ||
+                    uri.Scheme != "http" || !IPAddress.TryParse(uri.Host, out var ip) || !ip.Equals(reply.RemoteEndPoint.Address)) continue;
+                var serial = SerialFromUsn(usn);
+                // 同一个 IP 会先后回 rootdevice 和 MediaRenderer：只保留更完整的那份信息。
+                if (devices.TryGetValue(ip, out var known) && known.Serial == null && serial != null)
+                    devices[ip] = (uri, serial);
+                else devices.TryAdd(ip, (uri, serial));
             }
         }
         catch (OperationCanceledException) when (timeout.IsCancellationRequested) { }
         catch (SocketException) { }
         return devices;
+    }
+
+    /// <summary>从 "usn: uuid:76226171-6000-2117-0000-48BC0E72B7CA::..." 取出 32 位十六进制的 UUID。</summary>
+    private static string? SerialFromUsn(string? usn)
+    {
+        if (usn is null) return null;
+        int start = usn.IndexOf("uuid:", StringComparison.OrdinalIgnoreCase);
+        if (start < 0) return null;
+        var value = usn[(start + 5)..].Split(':')[0].Replace("-", "").Trim();
+        return value.Length == 32 && value.All(Uri.IsHexDigit) ? value.ToUpperInvariant() : null;
     }
 
     private static async Task<IPAddress[]> ScanAsync(List<(IPAddress Local, IPAddress[] Hosts)> networks, CancellationToken token)

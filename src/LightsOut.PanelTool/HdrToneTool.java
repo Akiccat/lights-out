@@ -1,11 +1,5 @@
 import lightsout.runtime.ProcessDeadline;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
-import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Minimal HDR tone-mapping bridge for Xiaomi/MediaTek televisions.
@@ -22,9 +16,6 @@ import java.nio.charset.StandardCharsets;
  * Nothing here accepts a key, a command line, or a shell string.
  */
 public final class HdrToneTool {
-    private static final String CONFIG_JAR = "/system/framework/mitvmiddlewareimpl.jar";
-    private static final String CONFIG_APK = "/system_ext/priv-app/TvServices/TvServices.apk";
-    private static final String NATIVE_LIBS = "/vendor/lib64:/system/lib64:/system_ext/lib64";
     private static final String TONE_KEY = "g_video__vid_hdr_tone_mapping_mode";
     private static final int TONE_ATTRIBUTE = 4;
     private static final int NO_ATTRIBUTE = Integer.MIN_VALUE;
@@ -45,7 +36,7 @@ public final class HdrToneTool {
             // The last argument is the result file; the command itself does not need it.
             PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + PanelIo.describe(failure));
         }
     }
 
@@ -74,13 +65,17 @@ public final class HdrToneTool {
             int now = config();
             int nowAttribute = attribute();
             if (now != target) {
-                // Never leave the configuration and the attribute on different values.
+                // Never leave the configuration and the attribute on different values. Both
+                // endpoints have to come back, not just the one that was read back: the attribute
+                // was written unconditionally above, so reverting the configuration alone would
+                // strand it on the value the panel just refused.
                 configSet(before);
+                attributeSet(before);
                 return "error=config_unconfirmed config=" + now + " attr=" + nowAttribute;
             }
             return "config=" + now + " attr=" + nowAttribute + " attrStatus=" + attrStatus;
         } catch (Throwable failure) {
-            return "error=" + describe(failure);
+            return "error=" + PanelIo.describe(failure);
         }
     }
 
@@ -127,25 +122,6 @@ public final class HdrToneTool {
             return (Integer) attributeSet.invoke(provider, TONE_ATTRIBUTE, value);
         } catch (Throwable unavailable) {
             return NO_ATTRIBUTE;
-        }
-    }
-
-    private static String describe(Throwable failure) {
-        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-        String message = cause.getMessage();
-        return cause.getClass().getSimpleName() + (message == null ? "" : ":" + message.replace('\n', ' '));
-    }
-
-    private static void write(String path, String text) {
-        File file = new File(path);
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        try (BufferedWriter writer = new BufferedWriter(
-                new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-            writer.write(text);
-            writer.flush();
-        } catch (Exception ignored) {
-            // The caller reports a missing result.
         }
     }
 }

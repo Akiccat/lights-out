@@ -8,7 +8,6 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Binder;
 import android.os.Bundle;
-import lightsout.runtime.ProcessDeadline;
 
 public final class PanelProvider extends ContentProvider {
     @Override public boolean onCreate() { return true; }
@@ -27,10 +26,9 @@ public final class PanelProvider extends ContentProvider {
             result.putInt("protocol", 1);
             result.putInt("picture", 1);
             // 版本由清单决定，电脑端据此判断要不要提示更新；读不到时返回 0，界面按旧版处理。
-            Context app = getContext();
-            if (app != null) {
+            if (context != null) {
                 try {
-                    PackageInfo info = app.getPackageManager().getPackageInfo(app.getPackageName(), 0);
+                    PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
                     result.putInt("versionCode", (int) info.getLongVersionCode());
                     result.putString("versionName", info.versionName);
                 } catch (Exception unknown) {
@@ -70,18 +68,11 @@ public final class PanelProvider extends ContentProvider {
             result.putString("status", scheduled ? "scheduled=" + seconds : "skipped");
             return result;
         }
-        // Run SDK calls under the ordinary companion application's identity.
-        long caller = Binder.clearCallingIdentity();
-        try (ProcessDeadline deadline = ProcessDeadline.start(12)) {
-            return PanelControl.call(context, method, key);
-        } catch (ProcessDeadline.Busy busy) {
-            result.putString("error", "busy");
-            return result;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError ex) {
-            Throwable cause = ex.getCause() == null ? ex : ex.getCause();
-            result.putString("error", cause.getClass().getSimpleName());
-            return result;
-        } finally { Binder.restoreCallingIdentity(caller); }
+        // Picture and HDR no longer live here: the desktop drives them through the PanelTool jar,
+        // which reaches the vendor bridges under TvService's own identity. This provider only
+        // reports the version and the guardian, so there is nothing left to fall through to.
+        result.putString("error", "unknown_method");
+        return result;
     }
 
     @Override public Cursor query(Uri u, String[] p, String s, String[] a, String o) { throw new UnsupportedOperationException(); }

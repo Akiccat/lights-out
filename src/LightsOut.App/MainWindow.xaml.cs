@@ -3,6 +3,7 @@ using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Windowing;
 using LightsOut.Core;
 using LightsOut.Windows;
@@ -72,6 +73,10 @@ public sealed partial class MainWindow : Window
         SetNavigationLabel(ScaleNav, (string)ScaleNav.Content);
         SetNavigationLabel(MonitorNav, (string)MonitorNav.Content);
         ConsoleRoot.SizeChanged += (_, e) => WorkspaceNav.OpenPaneLength = e.NewSize.Width < 900 ? 152 : 176;
+        // ComboBox 模板会把按下事件标记为已处理，XAML 事件接不到，所以用 AddHandler 强制订阅：
+        // 必须在弹窗展开之前把列表刷新好，否则展开后重建 ItemsSource 会让弹窗闪一下甚至收起。
+        Games.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(GamesPointerPressed), true);
+        Displays.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(DisplaysPointerPressed), true);
         WorkspaceNav.SelectedItem = ScaleNav;
         Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 760);
         var loadIssue = LoadSettings();
@@ -141,7 +146,49 @@ public sealed partial class MainWindow : Window
 
     private void RefreshChoices()
     {
-        var gameId = Game?.Identity;
+        RefreshDisplays();
+        RefreshGames();
+        SetPanelDiagonal();
+        RefreshPresetList();
+        Preview();
+    }
+
+    /// <summary>
+    /// 点开「目标显示器」时重新枚举一次。显示器可能被插拔、分辨率或主副屏身份变化，列表必须是最新的。
+    /// </summary>
+    private void DisplaysDropDownOpened(object sender, object e) => ScanDisplays();
+
+    /// <summary>
+    /// 点开「游戏窗口」时重新枚举一次：游戏可能刚切到窗口模式、刚启动或已经关掉，手动刷新按钮已移除。
+    /// </summary>
+    private void GamesDropDownOpened(object sender, object e) => ScanGames();
+
+    private void GamesPointerPressed(object sender, PointerRoutedEventArgs e) => ScanGames();
+
+    private void DisplaysPointerPressed(object sender, PointerRoutedEventArgs e) => ScanDisplays();
+
+    // 按下时先扫一遍，下拉弹窗打开时就已经是最新列表；DropDownOpened 只作键盘展开的兜底。
+    // 两条路径用时间戳去重，避免一次点击扫两遍窗口。
+    private long gamesScannedAt, displaysScannedAt;
+
+    private void ScanGames()
+    {
+        var now = Environment.TickCount64;
+        if (now - gamesScannedAt < 400) return;
+        gamesScannedAt = now;
+        try { RefreshGames(); } catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private void ScanDisplays()
+    {
+        var now = Environment.TickCount64;
+        if (now - displaysScannedAt < 400) return;
+        displaysScannedAt = now;
+        try { RefreshDisplays(); } catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private void RefreshDisplays()
+    {
         var displayId = Monitor?.DeviceId ?? preferences.DeviceId;
         editing = true;
         try
@@ -150,16 +197,25 @@ public sealed partial class MainWindow : Window
                 Content = $"{d.FriendlyName} · {d.Bounds.Width} × {d.Bounds.Height}  {d.DeviceName.Split('\\').Last()}{(d.IsPrimary ? " · 主屏" : "")}" }).ToList();
             Displays.ItemsSource = monitors;
             Displays.SelectedItem = monitors.FirstOrDefault(d => ((DisplayInfo)d.Tag).DeviceId == displayId) ?? monitors.FirstOrDefault();
+        }
+        finally { editing = false; }
+    }
+
+    private void RefreshGames()
+    {
+        var gameId = Game?.Identity;
+        editing = true;
+        try
+        {
             var games = DesktopCatalog.Windows().Where(g => !g.IsMinimized && g.Identity.ProcessName != "LightsOut.Host")
                 .OrderByDescending(g => g.Identity.ProcessName == preferences.GameProcess)
                 .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId})" }).ToArray();
             Games.ItemsSource = games;
             Games.SelectedItem = games.FirstOrDefault(g => ((WindowInfo)g.Tag).Identity == gameId);
-            SetPanelDiagonal();
         }
         finally { editing = false; }
-        RefreshPresetList();
-        Preview();
+        // 之前选中的窗口可能已经关掉，列表重建时 SelectionChanged 被 editing 挡住，这里补一次状态刷新。
+        if (Game?.Identity != gameId) Preview();
     }
 
     private void SetPanelDiagonal()
@@ -212,7 +268,7 @@ public sealed partial class MainWindow : Window
         if (!canDrag) EndPreviewDrag();
         PanelCanvas.IsHitTestVisible = canDrag;
         DragHint.Visibility = canDrag ? Visibility.Visible : Visibility.Collapsed;
-        Games.IsEnabled = Displays.IsEnabled = RefreshButton.IsEnabled = PresetGroups.IsEnabled = Presets.IsEnabled = editable;
+        Games.IsEnabled = Displays.IsEnabled = PresetGroups.IsEnabled = Presets.IsEnabled = editable;
         WidthInput.IsEnabled = HeightInput.IsEnabled = Diagonal.IsEnabled = Clip.IsEnabled = editable;
         SizeMode.IsEnabled = TargetInches.IsEnabled = RatioChoice.IsEnabled = RatioText.IsEnabled = editable;
         SaveProfile.IsEnabled = CopyProfile.IsEnabled = editable && request != null;
@@ -313,10 +369,6 @@ public sealed partial class MainWindow : Window
         await ReadSessionAsync(message);
     }
 
-    private void Refresh_Click(object sender, RoutedEventArgs e)
-    {
-        try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
-    }
     private void SetNavigationLabel(NavigationViewItem item, string title)
     {
         var slot = new Border { Width = 3, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };

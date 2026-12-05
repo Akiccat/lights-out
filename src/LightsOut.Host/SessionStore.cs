@@ -43,6 +43,40 @@ internal static class SessionStore
         return session;
     }
 
+    /// <summary>
+    /// 丢掉早就没意义的恢复记录。
+    ///
+    /// 有未完成的记录时 <see cref="ApplyAsync"/> 会拒绝开始新会话，这是刻意的：那些记录代表还没
+    /// 还原的窗口状态。但进程崩溃留下的记录可能一直没人处理，久了就变成永久阻塞。隔了这么多天
+    /// 的窗口早就不在了，删掉比留着让人卡在「存在待处理恢复记录」更合理。
+    /// </summary>
+    internal static int Prune(TimeSpan maxAge)
+    {
+        if (!Directory.Exists(Sessions)) return 0;
+        var cutoff = DateTime.UtcNow - maxAge;
+        int removed = 0;
+        foreach (var file in Directory.EnumerateFiles(Sessions))
+        {
+            try
+            {
+                if (File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+                var name = Path.GetFileName(file).Split('.')[0];
+                if (!Guid.TryParseExact(name, "N", out var id)) continue;
+                foreach (var victim in new[]
+                {
+                    RecordPath(id), MarkerPath(id), ResultPath(id, "apply"),
+                    ResultPath(id, "restore"), ResultPath(id, "recovery")
+                })
+                {
+                    if (File.Exists(victim)) File.Delete(victim);
+                }
+                removed++;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return removed;
+    }
+
     internal static IReadOnlyList<Guid> Pending()
     {
         if (!Directory.Exists(Sessions)) return [];

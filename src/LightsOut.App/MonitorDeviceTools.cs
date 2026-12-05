@@ -22,6 +22,7 @@ public sealed partial class MonitorPanel
             var model = await adb.ShellAsync(["getprop", "ro.product.model"], Token);
             var id = string.IsNullOrWhiteSpace(serial) || serial.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? adb.Device : serial;
             deviceKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{model}\n{id}")));
+            MonitorIdentity.PruneDeviceFolders(deviceKey);
         }
         return Path.Combine(ProductPaths.Root, "local", "monitor", "devices", deviceKey, name + ".json");
     }
@@ -141,6 +142,47 @@ public sealed partial class MonitorPanel
             : last.Contains("switches=ok", StringComparison.Ordinal) ? "开关已写入，但 ADB 仍未启动"
             : "上次恢复未生效（" + last.Replace("switches=", "开关 ").Replace("tvservice=", "电视服务 ") + "）";
         return at < 0 ? described : running + streak + " · " + described;
+    }
+
+    /// <summary>
+    /// 把组件记的开机广播与自愈次数翻成人话。
+    ///
+    /// 这一栏是判断保活有没有真生效的关键证据：包一旦被 force-stop 就收不到隐式广播，
+    /// 所以“收到开机广播 N 次”比“服务现在活着”更能说明问题。
+    /// </summary>
+    private static string DescribeEvents(string status)
+    {
+        string? boot = Field(status, "boot=");
+        string? restore = Field(status, "restore=");
+        if (boot is null && restore is null) return "暂无记录（组件 1.22 起才有）";
+        List<string> parts = [];
+        if (boot is not null)
+        {
+            int slash = boot.IndexOf('/');
+            string age = slash > 0 ? boot[..slash] : boot;
+            string rest = slash > 0 ? boot[(slash + 1)..] : "";
+            int hash = rest.LastIndexOf('#');
+            string action = hash > 0 ? rest[..hash] : rest;
+            string count = hash > 0 ? rest[(hash + 1)..] : "?";
+            parts.Add($"开机广播 {count} 次，最近一次 {age} 前" + (action.Length > 0 ? $"（{action}）" : ""));
+        }
+        if (restore is not null)
+        {
+            int hash = restore.LastIndexOf('#');
+            string age = hash > 0 ? restore[..hash] : restore;
+            string count = hash > 0 ? restore[(hash + 1)..] : "?";
+            parts.Add($"自动恢复无线 ADB {count} 次，最近一次 {age} 前");
+        }
+        return string.Join("；", parts);
+    }
+
+    private static string? Field(string text, string key)
+    {
+        int at = text.IndexOf(key, StringComparison.Ordinal);
+        if (at < 0) return null;
+        int start = at + key.Length;
+        int end = text.IndexOf(' ', start);
+        return end < 0 ? text[start..] : text[start..end];
     }
 
     private void ConfirmButton(string label, string explanation, Func<Task> action)
@@ -266,6 +308,7 @@ public sealed partial class MonitorPanel
             }));
             ToolsList.Children.Add(Label("间隔越短，重启或停电后恢复得越快，唤醒也越频繁；系统调度会让实际间隔比设定值长一些。"));
             ControlRow("当前状态", Label(DescribeGuardian(report.Status)));
+            ControlRow("开机与自愈", Label(DescribeEvents(report.Status)));
             var health = await MonitorCompanion.HealthAsync(adb, Token);
             ControlRow("恢复能力", Label(health.Describe()));
             if (!health.Ok)

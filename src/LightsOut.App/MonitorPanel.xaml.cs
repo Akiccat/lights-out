@@ -42,10 +42,14 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private bool ready;
     private StackPanel? sectionHost;
     // 电视遥控器改画面模式时我们这边收不到通知，靠这个轻量轮询把下拉对齐；只读 picture_mode。
-    private readonly DispatcherTimer modeSync = new() { Interval = TimeSpan.FromSeconds(3) };
+    // 5 秒一次，且只在「画面」页开着时跑——离开这一页定时器会被停掉，不留空转。
+    private readonly DispatcherTimer modeSync = new() { Interval = TimeSpan.FromSeconds(5) };
     private ComboBox? pictureModeBox;
     private int? pictureModeShown;
     private bool? hdrShown;
+    private bool modeSyncBusy;
+    private TaskCompletionSource? renderWait;
+    private Func<Task>? queuedBody;
 
     internal MonitorPanel(Microsoft.UI.WindowId owner, Action<MonitorSection> selectSection, Action<bool> enableNavigation, Action<bool> updateMenus)
     {
@@ -57,7 +61,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         InitializeComponent();
         InitializeConnectionMonitoring();
         modeSync.Tick += ModeSync_Tick;
-        modeSync.Start();
         if (File.Exists(MonitorAdb.AddressFile))
         {
             try
@@ -77,6 +80,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         Loaded -= FirstLoad;
         ready = true;
+        SyncModePoll();
         await WorkAsync(RenderAsync);
     }
 
@@ -88,6 +92,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             PageScroll.ChangeView(null, 0, null, true);
         }
         updateMenus(Connected);
+        SyncModePoll();
         SavePreset.Visibility = Connected ? Visibility.Visible : Visibility.Collapsed;
         DeviceTitle.Text = Connected ? wirelessModel ?? "显示器" : "未连接显示器";
         DeviceDetail.Text = Connected ? $"已连接 · {adb.Device}" : "";
@@ -227,7 +232,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         StartConnectionMonitoring();
         ResetFound();
         ShowDevice();
-        if (adb.Device is { } address) JsonFiles.Write(MonitorAdb.AddressFile, address);
+        if (adb.Device is { } address) MonitorIdentity.Save(new MonitorIdentity(adb.Serial ?? "", address, wirelessModel ?? ""));
         await RenderAsync();
     }
 
@@ -305,6 +310,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         if (section == CurrentSection || (!Connected && section != MonitorSection.Connection)) return Task.CompletedTask;
         CurrentSection = section;
+        SyncModePoll();
         PageScroll.ChangeView(null, 0, null, true);
         return ready ? WorkAsync(RenderAsync) : Task.CompletedTask;
     }
@@ -313,9 +319,22 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private Task NavigateAsync(MonitorSection section)
     {
         CurrentSection = section;
+        SyncModePoll();
         selectSection(section);
         PageScroll.ChangeView(null, 0, null, true);
         return RenderAsync();
+    }
+
+    /// <summary>
+    /// 只在「画面」页且已连接时才让定时器跑。离开这一页、断开连接或还没渲染完就彻底停掉，
+    /// 不做「定时器空转、回调里再 return」那种假省事——空转本身也是要醒一次消息循环的。
+    /// </summary>
+    private void SyncModePoll()
+    {
+        bool wanted = ready && !disposed && Connected && CurrentSection == MonitorSection.Picture;
+        if (wanted == modeSync.IsEnabled) return;
+        if (wanted) modeSync.Start();
+        else modeSync.Stop();
     }
 
     private void ArrangeSectionCards()
@@ -338,13 +357,16 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     });
 
     /// <summary>
-    /// 画面模式可能被遥控器改动，D-pad 那条路不会通知电脑端，所以显示页开着时每 3 秒读一次
+    /// 画面模式可能被遥控器改动，D-pad 那条路不会通知电脑端，所以显示页开着时每 5 秒读一次
     /// picture_mode。固件给每个档位（含预制场景）各存一套背光、对比度、色彩参数，档位一变
     /// 这一页的数值就全失效了，必须整页重读，不能只挪下拉的选中项。
     /// </summary>
     private async void ModeSync_Tick(object? sender, object e)
     {
-        if (disposed || !Connected || working || CurrentSection != MonitorSection.Picture || pictureModeBox is null) return;
+        // 一次 adb 读最多 18 秒，比 5 秒的间隔长，所以上一轮没跑完下一轮就会进来；
+        // 渲染本身已经串行化，这里再挡一层，避免把一次变化读两遍、白跑两次整页重绘。
+        if (disposed || modeSyncBusy || !Connected || working || CurrentSection != MonitorSection.Picture || pictureModeBox is null) return;
+        modeSyncBusy = true;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
         try
         {
@@ -354,10 +376,13 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             var text = (await adb.ShellAsync(["settings", "get", "global", "picture_mode"], cancellation.Token)).Trim();
             if (!int.TryParse(text, System.Globalization.NumberStyles.Integer,
                     System.Globalization.CultureInfo.InvariantCulture, out var mode)) return;
+            // 读的那几秒里用户可能已经切页、断开或开始了别的操作，这几种都不该再触发整页重绘。
+            if (disposed || working || !Connected || CurrentSection != MonitorSection.Picture) return;
             if (pictureModeShown == mode) return;
             await RenderAsync();
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException) { }
+        finally { modeSyncBusy = false; }
     }
 
     private void ControlRow(string title, FrameworkElement control)
@@ -527,7 +552,52 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ControlRow(title, editor);
     }
 
-    private async Task RenderAsync()
+    /// <summary>
+    /// 渲染必须串行。一页渲染的开头会清空 ToolsList，中间又要 await 十几次（读设置、读 HDR、读屏上菜单）
+    /// 才把控件加回去；两个渲染叠在一起，就会各自清空、各自追加，同一页出现两份一模一样的元素，
+    /// sectionHost 这个「当前分组」字段也会被两边来回改写。0.4.80 之前没有这层保护，
+    /// 画面模式的 5 秒轮询是 async void 且绕过 WorkAsync，两次 tick 重叠就会触发。
+    ///
+    /// 做法：正在渲染时后来的请求只记下要跑什么，由当前这一轮跑完后补一次；
+    /// 调用方 await 的是同一个 Task，所以「等它画完」的语义不变，后来者覆盖先来者。
+    /// 渲染流程内部不会调用 RenderAsync（按钮回调都是渲染结束后才触发），所以不会自锁。
+    /// </summary>
+    private Task RenderAsync() => EnqueueRenderAsync(RenderPageAsync);
+
+    private Task EnqueueRenderAsync(Func<Task> body)
+    {
+        if (Token.IsCancellationRequested) return Task.CompletedTask;
+        queuedBody = body;
+        if (renderWait is { } pending) return pending.Task;
+        var wait = new TaskCompletionSource();
+        renderWait = wait;
+        _ = PumpRendersAsync(wait);
+        return wait.Task;
+    }
+
+    private async Task PumpRendersAsync(TaskCompletionSource wait)
+    {
+        Exception? failure = null;
+        try
+        {
+            while (queuedBody is { } body && !Token.IsCancellationRequested)
+            {
+                queuedBody = null;
+                try { await body(); }
+                // 一次失败不能让排队的那次跟着丢：等待者拿到的是同一个 Task，
+                // 直接跳出去会把别人的异常报给排队的那个请求，它就再也不会重绘了。
+                catch (Exception ex) { failure ??= ex; }
+            }
+        }
+        finally
+        {
+            // 先放掉 renderWait 再完成：续体里再调 RenderAsync 时应该另起一轮，而不是等自己。
+            renderWait = null;
+            if (failure == null) wait.TrySetResult(); else wait.TrySetException(failure);
+        }
+    }
+
+    private async Task RenderPageAsync()
     {
         if (Token.IsCancellationRequested) return;
         ToolsList.Children.Clear();
@@ -824,11 +894,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         _ => mode
     };
 
-    // 只会在 HDR 信号下出现的档位（18 不算：这台在 SDR 下也会停在 18）。
     // 只会在 HDR 信号下出现的档位。16/17/18 不算：它们在 SDR 下是游戏/电影/标准。
-    private static bool IsHdrOnlyScene(int mode) =>
-        mode is 11 or 12 or 13 or 15 or 19 or 22 or 23 or 44
-            || mode is >= 29 and <= 33 || mode is >= 39 and <= 43;
+    // 集合本身在 MonitorHdr 里（与 InSceneAsync 共用一份），这里只是判断当前档位。
+    private static bool IsHdrOnlyScene(int mode) => MonitorHdr.HdrOnlyScenes.Contains(mode);
 
     // 和 MonitorHdr.InSceneAsync 同一套三级判断：Windows 说 HDR 就是 HDR；说 SDR 时只有
     // 当前档位属于 HDR 专属场景才按 HDR 摆（电视接了主机的情况）；读不到才用宽集合兜底。
@@ -859,10 +927,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             bool freeSync = field.Key == PictureSettings.FreeSyncKey;
             int? restoreMode = null;
             // FreeSync 一开就把画面锁到游戏模式，所以记忆必须在写入之前取。
-            if (freeSync && (await FreeSyncMemoryAsync()).Enabled)
+            var memory = await FreeSyncMemoryAsync();
+            if (freeSync && memory.Enabled)
             {
                 bool wasOn = (await PictureSettings.ReadAdaptiveAsync(adb, Token))?.FreeSync == true;
-                var memory = await FreeSyncMemoryAsync();
                 if (value == 1 && !wasOn)
                 {
                     if (await CurrentPictureModeAsync() is int mode)
@@ -938,7 +1006,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ControlRow(field.Label, choice);
     }
 
-    private async Task ShowMenuAsync()
+    private Task ShowMenuAsync() => EnqueueRenderAsync(async () =>
     {
         ToolsList.Children.Clear();
         Remote();
@@ -954,7 +1022,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 await ShowMenuAsync();
             }))), 2);
         Notice.Text = "已读取当前菜单。";
-    }
+    });
 
     private async Task KeyAsync(string key)
     {

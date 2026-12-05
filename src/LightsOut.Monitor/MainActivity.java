@@ -11,6 +11,9 @@ import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 /**
  * The only screen the companion has, and the only way to start it on this firmware.
  *
@@ -24,10 +27,20 @@ import android.widget.TextView;
  */
 public final class MainActivity extends Activity {
     private final Handler ticker = new Handler(Looper.getMainLooper());
+    // Probing the port blocks for up to half a second and waits behind the guardian's own pass, so
+    // it must not run on the main thread. One worker keeps the reads in order and bounded.
+    private final ExecutorService reader = Executors.newSingleThreadExecutor(task -> {
+        Thread thread = new Thread(task, "lightsout-guardian-ui");
+        thread.setDaemon(true);
+        return thread;
+    });
     private TextView status;
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
-            if (status != null) status.setText(describe());
+            reader.execute(() -> {
+                String text = describe();
+                ticker.post(() -> { if (status != null) status.setText(text); });
+            });
             ticker.postDelayed(this, 2000L);
         }
     };
@@ -45,6 +58,7 @@ public final class MainActivity extends Activity {
     @Override protected void onDestroy() {
         ticker.removeCallbacks(refresh);
         status = null;
+        reader.shutdownNow();
         super.onDestroy();
     }
 
@@ -78,11 +92,12 @@ public final class MainActivity extends Activity {
 
     private String describe() {
         try {
-            boolean up = AdbKeepAlive.listening();
+            // status() already probes the port and reports adbd=up|down, so reading it a second
+            // time here would only double the blocking for no new information.
             String state = AdbKeepAlive.status(this);
-            String config = AdbKeepAlive.configuration(this);
+            boolean up = state.startsWith("adbd=up");
             return (up ? "无线 ADB 已开启" : "无线 ADB 未开启，正在尝试恢复…")
-                    + "\n\n" + state + "\n" + config;
+                    + "\n\n" + state + "\n" + AdbKeepAlive.configuration(this);
         } catch (Throwable failure) {
             return "状态读取失败：" + failure.getClass().getSimpleName();
         }

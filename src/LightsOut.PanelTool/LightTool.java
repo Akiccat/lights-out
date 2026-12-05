@@ -1,10 +1,5 @@
 import lightsout.runtime.ProcessDeadline;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileOutputStream;
-import java.io.OutputStreamWriter;
 import java.lang.reflect.Method;
-import java.nio.charset.StandardCharsets;
 
 /**
  * Minimal screen-light bridge for Xiaomi televisions with a PM2 light strip.
@@ -44,7 +39,7 @@ public final class LightTool {
             // The last argument is the result file; the command itself does not need it.
             PanelIo.finish(output, execute(java.util.Arrays.copyOf(args, args.length - 1)));
         } catch (Throwable failure) {
-            PanelIo.finish(output, "error=" + describe(failure));
+            PanelIo.finish(output, "error=" + PanelIo.describe(failure));
         }
     }
 
@@ -55,7 +50,7 @@ public final class LightTool {
             int result = setLed(pair[0], pair[1]);
             return "mode=" + pair[0] + " color=" + pair[1] + " result=" + result;
         } catch (Throwable failure) {
-            return "error=" + describe(failure);
+            return "error=" + PanelIo.describe(failure);
         }
     }
 
@@ -65,14 +60,14 @@ public final class LightTool {
         if ("ambient".equals(action)) return new int[] { 12, 1 };
         if ("cycle".equals(action)) return new int[] { 3, 1 };
         if ("lighting".equals(action)) {
-            int illumination = clamp(number(args, 1, 9), 0, 14);
-            int temperature = clamp(number(args, 2, 1), 0, 2);
+            int illumination = PanelIo.clamp(PanelIo.number(args, 1, 9), 0, 14);
+            int temperature = PanelIo.clamp(PanelIo.number(args, 2, 1), 0, 2);
             int base = temperature == 1 ? 13 : temperature == 0 ? 28 : 43;
             return new int[] { 11, base + illumination };
         }
         if ("solid".equals(action)) {
-            int illumination = clamp(number(args, 1, 9), 0, 14);
-            int colour = clamp(number(args, 2, 0), 0, 4);
+            int illumination = PanelIo.clamp(PanelIo.number(args, 1, 9), 0, 14);
+            int colour = PanelIo.clamp(PanelIo.number(args, 2, 0), 0, 4);
             int[] base = { 58, 73, 103, 88, 118 };
             return new int[] { 1, base[colour] + illumination };
         }
@@ -137,33 +132,5 @@ public final class LightTool {
     private static void releaseQuietly(Object target) {
         if (target == null || release == null) return;
         try { release.invoke(target); } catch (Throwable ignored) { }
-    }
-
-    private static int number(String[] args, int index, int fallback) {
-        if (index >= args.length - 1) return fallback;
-        try { return Integer.parseInt(args[index]); } catch (NumberFormatException invalid) { return fallback; }
-    }
-
-    private static int clamp(int value, int low, int high) {
-        return Math.max(low, Math.min(high, value));
-    }
-
-    private static String describe(Throwable failure) {
-        Throwable cause = failure.getCause() == null ? failure : failure.getCause();
-        String message = cause.getMessage();
-        return cause.getClass().getSimpleName() + (message == null ? "" : ":" + message.replace('\n', ' '));
-    }
-
-    private static void write(String path, String text) {
-        File file = new File(path);
-        File parent = file.getParentFile();
-        if (parent != null && !parent.exists()) parent.mkdirs();
-        try (BufferedWriter writer = new BufferedWriter(
-                new OutputStreamWriter(new FileOutputStream(file), StandardCharsets.UTF_8))) {
-            writer.write(text);
-            writer.flush();
-        } catch (Exception ignored) {
-            // The caller reports a missing result.
-        }
     }
 }

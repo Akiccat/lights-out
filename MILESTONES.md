@@ -550,3 +550,66 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 - 该键只在 systemReady 读一次，**改完要重启电视一次才生效**。
 
 打包为 `LightsOut-0.4.76-win-x64`。
+
+## 0.4.78 · 显示器的身份识别（2026-12-05）
+
+这台 REDMI 智能显示器重启后会随机化 Wi-Fi MAC，DHCP 给的地址也会变，所以原先「记住 IP 重连」的链路一旦地址变化就彻底断掉。实测里它从 `48-bc-0e-72-b7-ca`（旧）变成 `f8-83-06-c2-a5-0e`，按旧 MAC 全段扫描会误判为「设备不在网络上」。
+
+改动：
+
+- 身份改为显示器的 `ro.serialno`（实测 `76226171600021170`），存在 `local/monitor/identity.json`，`address.json` 继续保留以兼容旧版本。
+- `MonitorDiscovery` 的 SSDP 查询同时问 `MediaRenderer` 和 `upnp:rootdevice`，并从 `USN` 取出 UUID——小米设备把序列号写进了 UUID 前 17 位，所以**还没连上 ADB 也能先认出是谁**。
+- 重连失败时按身份在局域网里重新找一遍（至少间隔 45 秒）：先用 SSDP UUID 匹配，匹配不到才退回 5555 端口扫描 + ADB 握手，连上后再核对一次序列号，绝不连错旁边的设备。全网只有一台候选时才直接当它是。
+- 电视端 1.22 增加开机记录：`BootReceiver` 收到广播就写一条，`status` 里带上 `boot=时间/动作#次数`、`restore=时间#次数`，历史长度 10 → 20。包一旦被 force-stop 就收不到隐式广播，所以「开机广播 N 次」是保活是否真生效的直接证据。
+- 桌面端「ADB 保活」新增「开机与自愈」一栏，把上面的记录翻成中文。
+
+打包为 `LightsOut-0.4.78-win-x64`（组件 `1.22 / versionCode 23`）。
+
+## 0.4.79 · 轮询与残留清理（2026-12-05）
+
+三处「反复触发」的开销收敛：
+
+- 画面模式轮询 3 秒 → **5 秒**，并且**只在「画面」页且已连接时才启动定时器**；离开页面、断开连接、尚未渲染完成都会 `Stop()`，不再「定时器空转 + 回调里 return」。满负荷时从 1200 次/小时的 adb 进程降到 720 次。
+- 设备缓存目录：`deviceKey` 用 `sha256(model+序列号)` 时永远一份；但序列号读不到的机器会退化成 `IP:端口` 当键，DHCP 换地址就多一个孤儿目录。新增 `MonitorIdentity.PruneDeviceFolders()`，在取用设备文件时清掉 90 天没写过的其他目录。
+- 会话残留：崩溃留下的 `local/sessions/*.json` 会一直挡住新会话（`Pending()` 非空即拒绝开始）。新增 `SessionStore.Prune(7 天)`，在 `ApplyAsync` 拿到锁后先清掉超过 7 天的记录。
+
+打包为 `LightsOut-0.4.79-win-x64`（组件仍为 `1.22 / versionCode 23`，本次未改电视端）。
+
+## 0.4.80 · 对齐与自动刷新（2026-12-05）
+
+- 「宽高比」行在非「按目标英寸」模式下比上下控件右移一个列间距：`RefreshFields()` 把 `InchesColumn.Width` 归零时没有同时清掉 `ColumnSpacing`，列宽为 0 的列仍然占着间距。现在 `SizeGrid.ColumnSpacing` 随模式一起切换（10 / 0）。
+- 移除「应用目标」里的手动「刷新」按钮。`Games` 与 `Displays` 改为**点开列表时自动重新枚举**：`PointerPressed` 用 `AddHandler(handledEventsToo: true)` 订阅（ComboBox 模板会把按下事件标记为已处理，XAML 事件接不到），`DropDownOpened` 作键盘展开的兜底，两条路径用 400ms 时间戳去重。刷新必须发生在弹窗展开之前，否则展开后重建 `ItemsSource` 会让弹窗闪动甚至收起。
+- `RefreshChoices()` 拆成 `RefreshDisplays()` + `RefreshGames()`，下拉刷新只重建自己那一份列表；之前选中的窗口若已关闭，补一次 `Preview()` 让状态栏和预览同步。
+
+打包为 `LightsOut-0.4.80-win-x64`（组件仍为 `1.22 / versionCode 23`，本次未改电视端）。
+
+## 0.4.81 · 渲染串行化与电视端清理（2026-12-05）
+
+### 同一页渲染出两份元素
+
+`RenderAsync()` 没有重入保护：开头 `ToolsList.Children.Clear()`，中间要 `await` 十几次（读设置、读 HDR、读屏上菜单）之后才把控件加回去。两次渲染叠在一起就各自清空、各自追加，`InSection` 的「当前分组」字段也被两边来回改写。
+
+触发路径是画面模式的 5 秒轮询 `ModeSync_Tick`：它是 `async void`，而且绕过 `WorkAsync` 直接调 `RenderAsync()`；一次 adb 读最多 18 秒，比 5 秒间隔长，两次 tick 就会重叠。
+
+- 新增渲染闸门 `EnqueueRenderAsync(Func<Task>)` + `TaskCompletionSource` + `queuedBody`：正在渲染时后来的请求只记下要跑什么，当前这轮跑完后补一次，调用方 await 同一个 Task。`finally` 里先放掉 `renderWait` 再 `TrySetResult`，否则续体里再调 `RenderAsync` 会等自己。
+- 单次失败不终止队列（记录后继续循环），否则排队的请求永远不跑，而它 await 的是**同一个** `wait.Task`，会连带收到别人的异常。
+- `ModeSync_Tick` 另加自身重入保护与 await 后的二次校验；`OpenCompanionAsync` / `RedeployToolAsync` / `ChangeCompanionAsync` 三处整页重建也改走闸门。
+
+### 桌面端审查
+
+- `MonitorCompanion` 上一轮重构漏改，`VersionAsync` 调了不存在的 `CallTextAsync`，整个 App 项目编不过；`CallGuardianAsync` 是 `CallAsync` 的逐行复制，删掉合并。
+- `MonitorDiscovery.ReadMdnsAsync` 的异常过滤器优先级：`ex is A or B or C && !token.IsCancellationRequested` 里 `or` 是模式组合子、优先级高于 `&&`，实际是「三者之一**且**未取消」，于是 14 秒扫描 deadline 造成的 OCE 不被吞，一路冒到 `async void` 的 `ConnectionTimer_Tick` 变成未处理异常。补了括号。
+- `Setting.Apply` 里 `FreeSyncMemoryAsync()` 连着调两次（第二次只是拿同一个缓存对象），合并。
+
+### 电视端 jar
+
+- **屏幕灯的色温与纯色颜色从来没生效**：`LightTool.number()` 的边界写成 `index >= args.length - 1`，而命令里从不带结果文件（`main` 用 `copyOf` 剥掉了，常驻 daemon 压根没有），于是最后一个参数永远落到默认值 —— 灯带一直停在 4000K / 冰蓝。存储的设置写对了、界面也显示变了，只有真正动灯的那一步把参数丢了。
+- `describe()` 在四个 Tool 里各一份、`number` / `clamp` 在两个 Tool 里各一份，收进 `PanelIo`；这类副本正是上面那个 off-by-one 的来源。`PictureTool.vendorLoader()` 是纯转发空壳，删掉。
+- `HdrToneTool` 回滚只写了配置、没写属性，与它自己「never leave the configuration and the attribute on different values」的注释不符，补上。
+
+### 电视端 APK
+
+- `MainActivity` 每 2 秒的刷新跑在主线程，`describe()` 连做两次端口探测（各最多 500ms），而 `listening()` 是 `static synchronized`，会和保活线程的 `record()` 抢同一把类锁。读数改走单线程 executor，`describe()` 只读 `status()`（省一次探测），`listening()` 去掉那把没意义的锁 —— 它不碰任何共享状态。
+- 删除 `PanelControl`（181 行）：桌面端早已够不到它，画面与 HDR 全走 PanelTool jar，只剩手工 `content call` 能触发，且 `hdrScene` 还是旧的 15–19 / 25–34 / 76 判定。连带去掉 `PanelProvider` 末尾的反射兜底与清单里三条 `uses-library`（其中 `mitvmiddlewareimpl` 是 `required="true"`，删代码后就是个白挡机型的硬性安装门槛）。provider 现在只认 `version` / `guardian*`，其余返回 `error=unknown_method`。
+
+打包为 `LightsOut-0.4.81-win-x64`（组件 `1.23 / versionCode 24`）。

@@ -134,6 +134,8 @@ public sealed partial class MainWindow
         var diagonal = Mode == Preset.Diagonal;
         TargetInches.Visibility = diagonal ? Visibility.Visible : Visibility.Collapsed;
         InchesColumn.Width = diagonal ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        // 列宽归零时必须同时清掉列间距，否则「宽高比」整行会比上下控件右移一个间距。
+        SizeGrid.ColumnSpacing = diagonal ? 10 : 0;
         CustomInputs.Visibility = Mode == Preset.Custom ? Visibility.Visible : Visibility.Collapsed;
         RatioText.Visibility = Equals(RatioChoice.SelectedItem, OtherRatio) ? Visibility.Visible : Visibility.Collapsed;
     }

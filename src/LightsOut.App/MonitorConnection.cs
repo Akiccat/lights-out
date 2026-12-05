@@ -10,6 +10,10 @@ public sealed partial class MonitorPanel
     private readonly DispatcherTimer connectionTimer = new() { Interval = HeartbeatInterval };
     private static readonly string KeepAliveFile = Path.Combine(ProductPaths.Root, "local", "monitor", "keep-alive.json");
     private string? monitoredAddress;
+    private MonitorIdentity? identity;
+    private long lastRecovery;
+    /// <summary>两次按身份搜索之间的最小间隔；重连失败时不要每 30 秒扫一次全网。</summary>
+    private static readonly TimeSpan RecoveryInterval = TimeSpan.FromSeconds(45);
     private Task? connectionCheck;
     private CancellationTokenSource? checkCancellation;
     private bool connectionChanged;
@@ -32,6 +36,7 @@ public sealed partial class MonitorPanel
             if (wasWaiting) await RenderAsync();
             JsonFiles.Write(KeepAliveFile, KeepConnection.IsChecked == true);
         });
+        identity = MonitorIdentity.Load();
         connectionTimer.Tick += ConnectionTimer_Tick;
     }
 
@@ -82,6 +87,7 @@ public sealed partial class MonitorPanel
             {
                 wirelessModel = await adb.ConnectAsync(address, token, waitForAuthorization: false);
                 connectionTimer.Interval = HeartbeatInterval;
+                return;
             }
             else return;
         }
@@ -95,17 +101,72 @@ public sealed partial class MonitorPanel
             if (hadWireless && token.IsCancellationRequested) return;
             adb.Dispose();
             if (token.IsCancellationRequested) return;
-            if (!hadWireless)
-            {
-                connectionTimer.Interval = TimeSpan.FromSeconds(Math.Min(300, connectionTimer.Interval.TotalSeconds * 2));
-                return;
-            }
-            if (monitoredAddress == null) connectionTimer.Stop();
         }
+
+        // 连不上之后不要死认那个地址：这台显示器重启会换 IP，Wi-Fi MAC 也会随机化，只有序列号不变。
+        // 所以按身份在局域网里重新找一遍，找到了就接着用，找不到才退回“等待恢复”。
+        if (await TryRecoverAsync(token))
+        {
+            ShowDevice();
+            return;
+        }
+        if (!hadWireless)
+        {
+            connectionTimer.Interval = TimeSpan.FromSeconds(Math.Min(300, connectionTimer.Interval.TotalSeconds * 2));
+            return;
+        }
+        if (monitoredAddress == null) connectionTimer.Stop();
         deviceKey = null;
         selectedPreset = null;
         connectionChanged = true;
         ShowDevice();
+    }
+
+    /// <summary>
+    /// 按记录的身份把显示器找回来。优先用 SSDP 的 UUID（里面就是序列号，连 ADB 还没开也能认），
+    /// 其次才靠 5555 端口扫描 + ADB 握手，连上后再核对一次序列号，避免连到旁边别的设备。
+    /// </summary>
+    private async Task<bool> TryRecoverAsync(CancellationToken token)
+    {
+        if (monitoredAddress == null && identity == null) return false;
+        long now = Environment.TickCount64;
+        if (now - lastRecovery < (long)RecoveryInterval.TotalMilliseconds) return false;
+        lastRecovery = now;
+
+        NetworkDisplay[] found;
+        try { found = await MonitorDiscovery.FindAsync(MonitorAdb.Installed ? adb : null, token); }
+        catch (Exception ex) when (ex is IOException or TimeoutException or System.Net.Sockets.SocketException
+            or System.ComponentModel.Win32Exception or InvalidOperationException or UnauthorizedAccessException) { return false; }
+        if (token.IsCancellationRequested) return false;
+
+        string? serial = identity?.Serial;
+        var candidates = serial is { Length: > 0 } known
+            ? found.Where(d => d.MatchesSerial(known)).ToArray()
+            : [];
+        // 认不出身份时不要乱连别人的设备：只有全网恰好一台才当作是它。
+        if (candidates.Length == 0 && found.Length == 1) candidates = found;
+        foreach (var candidate in candidates)
+        {
+            try
+            {
+                wirelessModel = await adb.ConnectAsync(candidate.Endpoint, token, waitForAuthorization: false);
+                if (serial is { Length: > 0 } && !identity!.Matches(adb))
+                {
+                    await adb.DisconnectAsync(candidate.Endpoint, token);
+                    continue;
+                }
+                identity = new MonitorIdentity(adb.Serial ?? serial ?? "", adb.Device ?? candidate.Endpoint, wirelessModel ?? "");
+                MonitorIdentity.Save(identity);
+                monitoredAddress = adb.Device;
+                connectionTimer.Interval = HeartbeatInterval;
+                connectionChanged = true;
+                Notice.Text = "显示器地址变了，已按序列号重新连上 " + candidate.Name + "。";
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or System.ComponentModel.Win32Exception
+                or System.Net.Sockets.SocketException or InvalidOperationException or UnauthorizedAccessException) { continue; }
+        }
+        return false;
     }
 
     /// <summary>Starts the companion's only screen on the display, which is what clears stopped.</summary>
@@ -119,8 +180,8 @@ public sealed partial class MonitorPanel
         }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = "打开失败：" + ex.Message; return; }
         if (Token.IsCancellationRequested) return;
-        ToolsList.Children.Clear();
-        await RenderCompanionPageAsync();
+        // 这三处都会整页重建，必须走渲染闸门，否则会和正在进行的渲染交错出两份控件。
+        await EnqueueRenderAsync(() => { ToolsList.Children.Clear(); return RenderCompanionPageAsync(); });
     }
 
     /// <summary>版本栏文字：装的是哪一版，比随包的旧还是新。</summary>
@@ -199,8 +260,7 @@ public sealed partial class MonitorPanel
             Notice.Text = "部署失败：" + ex.Message;
         }
         if (Token.IsCancellationRequested) return;
-        ToolsList.Children.Clear();
-        await RenderCompanionPageAsync();
+        await EnqueueRenderAsync(() => { ToolsList.Children.Clear(); return RenderCompanionPageAsync(); });
     }
 
     private async Task ChangeCompanionAsync(bool install)
@@ -223,10 +283,7 @@ public sealed partial class MonitorPanel
         finally
         {
             if (!Token.IsCancellationRequested)
-            {
-                ToolsList.Children.Clear();
-                await RenderCompanionPageAsync(expected);
-            }
+                await EnqueueRenderAsync(() => { ToolsList.Children.Clear(); return RenderCompanionPageAsync(expected); });
         }
     }
 }
