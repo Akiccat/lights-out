@@ -24,7 +24,6 @@ public final class PanelProvider extends ContentProvider {
         }
         if ("version".equals(method)) {
             result.putInt("protocol", 1);
-            result.putInt("picture", 1);
             // 版本由清单决定，电脑端据此判断要不要提示更新；读不到时返回 0，界面按旧版处理。
             if (context != null) {
                 try {
