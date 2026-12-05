@@ -150,16 +150,28 @@ internal static class MonitorTool
         await EnsureAsync(adb, token);
     }
 
-    /// <summary>Stops the resident tool, so nothing keeps running on the television after a session.</summary>
+    /// <summary>
+    /// Stops the resident tool, so nothing keeps running on the television after a session.
+    ///
+    /// The forward is established first even when this session never made one. A daemon left over
+    /// from an earlier run is still listening on the television and still serving the classes it
+    /// loaded then, so reusing it would quietly keep the old tool alive after the jar on disk was
+    /// replaced. Setting the forward up costs one command; a daemon that is not there only costs
+    /// one refused connect.
+    /// </summary>
     internal static async Task StopResidentAsync(MonitorAdb adb, CancellationToken token)
     {
         var device = adb.Device;
-        if (device is null || !adb.PanelForwarded) return;
+        if (device is null) return;
+        string forward = "tcp:" + DaemonPort.ToString(CultureInfo.InvariantCulture);
+        try { await adb.AdbAsync(["-s", device, "forward", forward, forward], token); }
+        catch (IOException) { }
         try { await SendAsync(["stop"], token); }
         catch (Exception ex) when (Transient(ex, token)) { }
         adb.PanelResident = false;
-        try { await adb.AdbAsync(["-s", device, "forward", "--remove", "tcp:" + DaemonPort.ToString(CultureInfo.InvariantCulture)], token); }
+        try { await adb.AdbAsync(["-s", device, "forward", "--remove", forward], token); }
         catch (IOException) { }
+        adb.PanelForwarded = false;
     }
 
     internal static int Value(Dictionary<string, string> result, string key, int fallback = -1) =>

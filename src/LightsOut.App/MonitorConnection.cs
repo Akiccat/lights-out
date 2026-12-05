@@ -224,18 +224,16 @@ public sealed partial class MonitorPanel
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { ControlRow("保活状态", Label(ex.Message)); }
         }
-        string installLabel = !installed ? "安装电视端组件"
-            : version is { Outdated: true } ? $"更新组件到 {MonitorCompanion.Bundled.Name}"
-            : "更新或重新安装组件";
-        ToolsList.Children.Add(ActionButton(installLabel, () => ChangeCompanionAsync(install: true)));
-        if (installed) ToolsList.Children.Add(ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)));
-
-        // 画质读取工具和上面的常驻组件是两件事：一个是保活看门狗，一个是读写面板原生寄存器。
-        // 用户只在这一页管电视上的东西，所以两件的状态和按钮放在同一张卡里。
+        // 两样东西合成一步：画质读取工具（读写面板原生寄存器）和保活组件（看门狗）。
+        // 分成两个按钮只会让人漏掉其中一个，而漏掉工具就等于还在跑旧代码。
         bool? deployed = await MonitorTool.DeployedAsync(adb, Token);
         ControlRow("画质读取工具", Label(deployed switch { true => "已部署", false => "未部署", _ => "检测失败" }));
-        ToolsList.Children.Add(Label("面板底层的原生参数（背光、色彩空间、320Hz、FreeSync 等）由一个小工具读取，首次使用自动部署；电视恢复出厂会清空缓存，需要重新部署。"));
-        ToolsList.Children.Add(ActionButton("重新部署画质读取工具", RedeployToolAsync));
+        ToolsList.Children.Add(Label("面板底层的原生参数（背光、色彩空间、320Hz、FreeSync 等）由一个小工具读取，电视恢复出厂会清空缓存。部署时会一并换成随包的新版本。"));
+        string installLabel = !installed ? "部署必要组件"
+            : version is { Outdated: true } ? $"部署必要组件（组件可更新到 {MonitorCompanion.Bundled.Name}）"
+            : "重新部署必要组件";
+        ToolsList.Children.Add(ActionButton(installLabel, () => ChangeCompanionAsync(install: true)));
+        if (installed) ToolsList.Children.Add(ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)));
 
         Notice.Text = expectedInstalled switch
         {
@@ -247,32 +245,19 @@ public sealed partial class MonitorPanel
         };
     }
 
-    private async Task RedeployToolAsync()
-    {
-        Notice.Text = "正在重新部署画质读取工具…";
-        try
-        {
-            await MonitorTool.RedeployAsync(adb, Token);
-            Notice.Text = "画质读取工具已重新部署。";
-        }
-        catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException)
-        {
-            Notice.Text = "部署失败：" + ex.Message;
-        }
-        if (Token.IsCancellationRequested) return;
-        await EnqueueRenderAsync(() => { ToolsList.Children.Clear(); return RenderCompanionPageAsync(); });
-    }
-
     private async Task ChangeCompanionAsync(bool install)
     {
         if (!install && !await ConfirmActionAsync("卸载电视端组件？",
             $"将从 {wirelessModel}（{adb.Device}）移除「Lights Out 显示器控制」及其应用数据。", "卸载")) return;
-        Notice.Text = install ? "正在安装电视端组件…" : "正在卸载电视端组件…";
+        Notice.Text = install ? "正在部署必要组件…" : "正在卸载电视端组件…";
         bool? expected = null;
         try
         {
             if (install)
             {
+                // 工具先换：面板原生参数只走它这条路，组件装好之后它也得是最新的。先停掉常驻
+                // 进程再推，否则旧 jar 还被加载着，推上去的新文件根本不会被执行。
+                await MonitorTool.RedeployAsync(adb, Token);
                 await adb.InstallPackageAsync(MonitorCompanion.Package, Token);
                 // 装完还要授权、加白名单、绑无障碍，否则重启后没人能把 ADB 打开。
                 await MonitorCompanion.ConfigureAsync(adb, Token);
