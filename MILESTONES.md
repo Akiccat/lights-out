@@ -503,3 +503,27 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 顺手清掉清单里已无用的前台服务权限（`FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS`）和 `foregroundServiceType`。
 
 打包为 `LightsOut-0.4.74-win-x64`。
+
+## 0.4.75 — 给电视端组件一个界面（真正能自救的入口）
+
+现象：电视待机一夜后，电脑端连不上，扫描不到 5555；用户按提示“打开电视端组件”也无从下手。
+
+实测（地址已变成 192.168.0.105）：
+
+- `/proc/uptime = 474754` 秒 ≈ 5.5 天，**没有重启**，是待机。
+- `12-04 23:57:40 am_kill [0,24967,...,stop lightsout.monitor due to from pid 6580]`，随后再无任何进程启动记录。
+- `dumpsys package`：`stopped=true`；`accessibility_enabled=0`、`enabled_accessibility_services=null`。
+- `cmd package resolve-activity --brief lightsout.monitor` → **No activity found**。APK 里只有 provider、广播、三个服务，用户想“打开”也没有东西可点。
+
+所以四个入口同时失效：force-stop 取消任务、杀服务、断无障碍绑定；stopped 状态收不到开机广播，系统也不会重绑无障碍。包内无法自救，唯一出路是用户显式启动一个组件——而我们没提供。
+
+改动：
+
+- 新增 `MainActivity`（LAUNCHER + LEANBACK_LAUNCHER）：显示 ADB 端口、保活配置与最近一次检查；打开即启动服务、写回无障碍、跑一次检查，把 `adb_enabled` 拨回 1。
+- 新增 `GuardianSetup.ensureAccessibility()`：把本应用补回 `enabled_accessibility_services` 并置 `accessibility_enabled=1`，`GuardianService.onCreate` 也会调用，任何启动路径都会自修。
+- 桌面端「组件版本」之后新增按钮「在电视上打开组件界面」（`am start -n lightsout.monitor/.MainActivity`），保活状态不全时出现。
+- `CompanionHealth.Describe()` 改成能指路的文案：被系统停止 → 打开一次电视端界面；无障碍未启用 → 打开时会写回。
+
+注：待机 force-stop 是固件行为，包内改不掉；有了界面之后，恢复路径变成“电视待机回来 → 点一下电视上的 Lights Out → 电脑端几秒后能连”。
+
+打包为 `LightsOut-0.4.75-win-x64`，APK 1.20（versionCode 21）。

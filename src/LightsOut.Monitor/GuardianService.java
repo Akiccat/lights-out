@@ -39,6 +39,13 @@ public final class GuardianService extends Service {
         return running && thread != null && thread.isAlive();
     }
 
+    @Override public void onCreate() {
+        super.onCreate();
+        // Standby can clear the accessibility setting along with the process; the app repairs it
+        // whenever it runs again.
+        GuardianSetup.ensureAccessibility(this);
+    }
+
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         if (worker == null || !worker.isAlive()) {
             running = true;

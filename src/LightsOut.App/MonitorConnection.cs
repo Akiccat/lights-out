@@ -108,6 +108,21 @@ public sealed partial class MonitorPanel
         ShowDevice();
     }
 
+    /// <summary>Starts the companion's only screen on the display, which is what clears stopped.</summary>
+    private async Task OpenCompanionAsync()
+    {
+        Notice.Text = "正在电视上打开组件界面…";
+        try
+        {
+            await adb.ShellAsync(["am", "start", "-n", MonitorCompanion.PackageId + "/.MainActivity"], Token);
+            await Task.Delay(1500, Token);
+        }
+        catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = "打开失败：" + ex.Message; return; }
+        if (Token.IsCancellationRequested) return;
+        ToolsList.Children.Clear();
+        await RenderCompanionPageAsync();
+    }
+
     /// <summary>版本栏文字：装的是哪一版，比随包的旧还是新。</summary>
     private static string DescribeVersion(MonitorCompanion.CompanionVersion version) =>
         version.Code == 0 ? "未知（组件较旧，建议更新）"
@@ -143,6 +158,8 @@ public sealed partial class MonitorPanel
             {
                 var health = await MonitorCompanion.HealthAsync(adb, Token);
                 ControlRow("保活状态", Label(health.Describe()));
+                // 待机把包停掉之后，电视端自己起不来；能连上就说明 ADB 还在，直接把界面拉起来。
+                if (!health.Ok) ToolsList.Children.Add(ActionButton("在电视上打开组件界面", OpenCompanionAsync));
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { ControlRow("保活状态", Label(ex.Message)); }
         }

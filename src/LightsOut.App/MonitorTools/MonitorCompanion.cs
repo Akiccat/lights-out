@@ -257,13 +257,13 @@ internal static class MonitorCompanion
 
         internal string Describe()
         {
-            if (Ok) return "正常，重启后能自己恢复";
+            if (Ok) return "齐全（待机被系统停止后，打开一次电视端界面即可恢复）";
             List<string> missing = [];
-            if (Stopped) missing.Add("被系统停止");
+            if (Stopped) missing.Add("被系统停止，打开一次电视端界面即可恢复");
             if (!Service) missing.Add("常驻服务未运行");
-            if (!Accessibility) missing.Add("无障碍未启用");
+            if (!Accessibility) missing.Add("无障碍未启用（打开电视端界面会写回）");
             if (!Whitelisted) missing.Add("不在待机白名单");
-            return string.Join("，", missing);
+            return string.Join("；", missing);
         }
     }
 }
