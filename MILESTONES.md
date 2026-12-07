@@ -613,3 +613,17 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 - 删除 `PanelControl`（181 行）：桌面端早已够不到它，画面与 HDR 全走 PanelTool jar，只剩手工 `content call` 能触发，且 `hdrScene` 还是旧的 15–19 / 25–34 / 76 判定。连带去掉 `PanelProvider` 末尾的反射兜底与清单里三条 `uses-library`（其中 `mitvmiddlewareimpl` 是 `required="true"`，删代码后就是个白挡机型的硬性安装门槛）。provider 现在只认 `version` / `guardian*`，其余返回 `error=unknown_method`。
 
 打包为 `LightsOut-0.4.81-win-x64`（组件 `1.23 / versionCode 24`）。
+
+## 0.4.82 · 合并应用按钮（2026-12-07）
+
+### 「应用关灯」与「应用并精简」合成一个
+
+两个按钮的差别只是给会话打没打 `shrink` 标记：打了就退出设置界面、托盘只留恢复并退出，没打就留在主界面、可以暂停。界面上并排两个按钮，实际只会在其中选一个。
+
+- 删除 `ShrinkButton`，只留「应用关灯」。会话一律按精简模式启动（`HostClient.ApplyAsync(..., shrink: true, ...)`），成功后直接 `CloseAfterCleanupAsync()` 退场。
+- `Apply_Click` 里靠 `ReferenceEquals(sender, ShrinkButton)` 分辨模式的那段随之去掉；`RenderActions` 里两处 `ShrinkButton` 的连带赋值收成单个按钮。
+- 提示文字改为「成功应用后退出设置；恢复原窗口用 Ctrl+F10 或托盘图标」。
+
+Host 与 `LightsOut.Windows` 的 `shrink` 逻辑没有改动：命令行 `apply` 不带 `--shrink` 时仍是可暂停的完整会话，主界面上的「暂停 / 继续」按钮对它依然有效。
+
+打包为 `LightsOut-0.4.82-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。

@@ -274,8 +274,8 @@ public sealed partial class MainWindow : Window
         SaveProfile.IsEnabled = CopyProfile.IsEnabled = editable && request != null;
         DeleteProfile.IsEnabled = editable && preferences.Profiles.Count > 1;
         foreach (var button in positions) button.IsEnabled = editable;
-        ApplyButton.Visibility = ShrinkButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
-        ApplyButton.IsEnabled = ShrinkButton.IsEnabled = !busy && Game != null && request != null;
+        ApplyButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
+        ApplyButton.IsEnabled = !busy && Game != null && request != null;
         PauseButton.Visibility = view is { Ready: true, Shrink: false } ? Visibility.Visible : Visibility.Collapsed;
         PauseButton.Content = view?.Paused == true ? "继续关灯" : "暂停关灯";
         RestoreButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
@@ -334,16 +334,16 @@ public sealed partial class MainWindow : Window
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
         if (busy || Game is not { } game || Monitor is not { } monitor || request is not { } layout) return;
-        var shrink = ReferenceEquals(sender, ShrinkButton);
         busy = true; RenderActions(); Status.Text = "正在保存窗口并应用布局…";
         try
         {
             var profile = EditedProfile(layout);
             PersistProfile(profile, game.Identity.ProcessName);
-            var result = await HostClient.ApplyAsync(game, monitor, layout, shrink, profile.Clip);
+            // 应用成功后设置界面就退场，会话按精简模式启动：只留恢复入口，不再占用屏幕。
+            var result = await HostClient.ApplyAsync(game, monitor, layout, true, profile.Clip);
             busy = false;
-            if (result.Success && shrink) { await CloseAfterCleanupAsync(); return; }
-            await ReadSessionAsync(result.Success ? null : result.Message);
+            if (result.Success) { await CloseAfterCleanupAsync(); return; }
+            await ReadSessionAsync(result.Message);
         }
         catch (Exception ex) { busy = false; await ReadSessionAsync(ex.Message); }
     }

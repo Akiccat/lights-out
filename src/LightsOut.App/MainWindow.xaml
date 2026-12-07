@@ -247,8 +247,7 @@
                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                 <TextBlock x:Name="Status" Text="请选择游戏窗口" VerticalAlignment="Center" Foreground="{StaticResource Ink}" TextWrapping="Wrap" IsTextSelectionEnabled="True"/>
                 <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Spacing="8">
-                    <Button x:Name="ApplyButton" Content="应用关灯" Style="{StaticResource AccentButtonStyle}" Padding="20,8" CornerRadius="21" Click="Apply_Click"/>
-                    <Button x:Name="ShrinkButton" Content="应用并精简" Padding="17,8" CornerRadius="21" Click="Apply_Click" ToolTipService.ToolTip="成功应用后退出设置，托盘只保留恢复并退出"/>
+                    <Button x:Name="ApplyButton" Content="应用关灯" Style="{StaticResource AccentButtonStyle}" Padding="20,8" CornerRadius="21" Click="Apply_Click" ToolTipService.ToolTip="成功应用后退出设置；恢复原窗口用 Ctrl+F10 或托盘图标"/>
                     <Button x:Name="PauseButton" Content="暂停 / 继续" Visibility="Collapsed" CornerRadius="21" Click="Pause_Click"/>
                     <Button x:Name="RestoreButton" Content="恢复窗口" Visibility="Collapsed" CornerRadius="21" Click="Restore_Click"/>
                 </StackPanel>
