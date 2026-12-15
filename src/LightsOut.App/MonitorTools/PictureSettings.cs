@@ -52,7 +52,7 @@ internal static class PictureSettings
     // 只写设置库不够：面板跟的是 g_video__vid_gamut_mapping_mode，上游也是先写它再写两个设置键。
     internal static readonly PictureControl Gamut = new("色彩空间", "tv_picture_video_color_space", 0, 7,
         [(0, "自动"), (3, "sRGB"), (4, "AdobeRGB"), (6, "DCI-P3"), (7, "BT709"), (5, "BT2020")])
-    { Native = "g_video__vid_gamut_mapping_mode", Mirror = ["tv_picture_advanced_video_color_space"] };
+    { Native = "g_video__vid_gamut_mapping_mode", NativeRead = true, Mirror = ["tv_picture_advanced_video_color_space"] };
     // 320Hz 与 FreeSync 在 HDMI 上是同一个 EDID 枚举（1 / 3 / 5 / 6）的两位，在 DP/USB-C 上
     // 各走自己的键。取值照上游工具箱，不按菜单顺序推断。
     internal static readonly PictureControl Mode320 = new("320Hz竞技模式", Mode320Key, 0, 1,
@@ -71,9 +71,9 @@ internal static class PictureSettings
         new("自动调整亮度", "tv_picture_light_sensor", 0, 1, [(0,"关闭"),(1,"开启")], true)
             { Native = "g_video__light_sensor_switch", NativeUpdate = 1, Refresh = false },
         new("精密控光", "tv_picture_video_local_dimming", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true)
-            { Native = "g_video__vid_local_dimming", Mirror = ["picture_local_dimming"] },
+            { Native = "g_video__vid_local_dimming", NativeRead = true, Mirror = ["picture_local_dimming"] },
         new("色温", "picture_color_temperature", 0, 6, [(2,"标准"),(1,"冷色"),(3,"暖色"),(6,"原色"),(CustomTemperature,"自定义")], true)
-            { Native = "g_video__clr_temp" },
+            { Native = "g_video__clr_temp", NativeRead = true },
         new("运动补偿", Memc, 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")], true),
         new("动态清晰度", "picture_dynamic_definition", 0, 3, [(0,"关闭"),(1,"低"),(2,"中"),(3,"高")])
             { Native = "g_video__vid_insert_black" },
@@ -381,8 +381,10 @@ internal static class PictureSettings
     /// </summary>
     private static async Task<int> WriteColorGainsAsync(MonitorAdb adb, PictureControl control, int value, CancellationToken token)
     {
-        if (await adb.ShellAsync(["settings", "get", "global", "picture_color_temperature"], token) !=
-            CustomTemperature.ToString(CultureInfo.InvariantCulture))
+        // 电视菜单只写色温原生键时会留下旧的设置库值，所以用与界面相同的原生读取判断是否为自定义。
+        var temperatureControl = Picture.Single(field => field.Key == "picture_color_temperature");
+        var temperatureRead = await ReadAsync(adb, [temperatureControl], token);
+        if (!temperatureRead.TryGetValue(temperatureControl.Key, out var temperature) || temperature != CustomTemperature)
             throw new IOException("请先将色温设为自定义，再调节 RGB 增益。");
         int channel = Array.FindIndex(ColorGain, field => field.Key == control.Key);
         var gains = new int[ColorGain.Length];
