@@ -627,3 +627,68 @@ platform-tools 37.0.3 的 `adb.exe`、`AdbWinApi.dll`、`AdbWinUsbApi.dll`、`so
 Host 与 `LightsOut.Windows` 的 `shrink` 逻辑没有改动：命令行 `apply` 不带 `--shrink` 时仍是可暂停的完整会话，主界面上的「暂停 / 继续」按钮对它依然有效。
 
 打包为 `LightsOut-0.4.82-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+## 0.4.83 · 全屏保护与会话后回到设置（2026-12-14）
+
+### 不再对全屏游戏动手
+
+实测把《赛博朋克 2077》全屏窗口缩放后，游戏会把系统鼠标锁在一个零尺寸矩形（屏幕正中央）里反复重设，恢复原窗口后依然锁着，只能重启游戏。关灯的整套前提本来就是普通窗口模式，之前只有命令行要求 `--windowed`，界面侧一直是直接放行。
+
+- `DesktopCatalog.IsFullscreen(style, clientArea)`：没有标题栏、且客户区正好盖满某台显示器即判为全屏或无边框全屏。
+- `WindowController.Capture` 命中时直接拒绝，提示先在游戏内切回普通窗口模式。
+- `WindowInfo` 增加 `IsFullscreen`，窗口下拉里标注「全屏，需先切窗口模式」，选中时禁用「应用关灯」并在状态栏说明原因。
+
+### Ctrl+F10 之后把设置界面叫回来
+
+0.4.82 合并按钮后，应用成功设置界面就退场，会话只活在 Host 里。按 Ctrl+F10 结束会话时 Host 也随之退出，桌面上什么都不剩。
+
+- `SettingsLauncher` 从托盘菜单里抽出来，Host 在精简会话结束后调用它重新打开设置界面。
+- 启动前先等恢复组件清掉 `active.json`（最多 5 秒），否则新开的界面会因为「精简会话进行中」立刻退出。
+
+## 0.4.84 · 只拦独占全屏（2026-12-14）
+
+0.4.83 的全屏判定是「无标题栏 + 客户区盖满显示器」，把**无边框窗口**也一起拦了，其实没必要：实测出问题的那扇窗口是 `WS_POPUP + WS_EX_TOPMOST`，也就是独占全屏；无边框窗口不置顶，尺寸完全听系统的，缩放与还原都正常。
+
+- `DesktopCatalog.IsFullscreen(style, extendedStyle, clientArea)` 增加置顶条件，只有独占全屏才算全屏。
+- 提示文字改为「请先在游戏内切换为窗口或无边框窗口模式」，下拉标注同步改为「独占全屏，需先切窗口模式」。
+
+打包为 `LightsOut-0.4.84-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+## 0.4.85 · 不再改游戏窗口样式（2026-12-14）
+
+### 菜单光标点不到窗口底部的真正原因
+
+0.4.84 之后仍有一条「光标下不去」的线。排查发现根因不在对齐，而在**关灯自己去掉了游戏的标题栏样式**：
+
+- 会话记录里窗口原始样式是 `style 0x96c00000`（含 `WS_CAPTION`）、`ex 0x00000100`（无置顶）。
+- 应用后实际读到 `style 0x96000000`（caption 被删）、`ex 0x00000008`（`WS_EX_TOPMOST`）。
+- `ApplyAsync` 只做 `extended & ~FrameExStyles`，**只清位不设位**，所以那个置顶只能是游戏自己加的。
+
+结论：游戏一旦失去 `WS_CAPTION` 就把自己当成无边框全屏，主动置顶，并改用「屏幕原点 + 缩放前的旧尺寸」限制鼠标。窗口在 (272,306)、高 1854 时，它认为可用范围是屏幕 y 0..1854，于是光标卡在 y≈1850 那一线。循环抢 `ClipCursor` 治不了这个（游戏内部坐标），把窗口贴到屏幕原点能规避但牺牲位置，都不是正解。
+
+### 改动
+
+- `WindowController.ApplyAsync` 不再调用 `SetStyle`，只移动与缩放窗口。边框由黑边窗口盖住，现有的外框补偿循环会自动把客户区修正到请求矩形上。
+- `RestoreAsync` 同步去掉样式恢复与 `framesRestored` 校验，避免覆盖游戏自己做的样式调整。
+- 删除不再使用的 `SetStyle` 与 `System.ComponentModel` 引用。
+
+打包为 `LightsOut-0.4.85-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+## 0.4.86 · 在线检查更新与自动更新（2026-12-15）
+
+### 检查
+
+- 仓库 `Akiccat/lights-out` 改为公开，设置界面无需任何凭据即可读 `GET /repos/Akiccat/lights-out/releases/latest`（自动排除草稿与预发布）。
+- `UpdateService.FetchNewerAsync` 解析 `tag_name` 与 `vX.Y.Z` 比较当前 `App.ReleaseVersion`；仅当远端更高时返回更新，选择 `LightsOut-*-win-x64.zip` 资产并读取 `size` 与 `digest`（sha256）。
+- HTTP 先走系统代理，失败后直连重试一次。
+
+### 更新
+
+- 设置界面顶栏新增「检查更新」按钮与说明文字；启动时静默检查一次，发现新版本按钮变为「更新到 X.Y.Z」。
+- 下载到 `local/update/download.zip`（显示百分比），校验大小与 SHA-256，解压到 `local/update/stage` 并核对启动器、App/Host 与版本标记。
+- 应用更新时把根目录 `LightsOut.exe` 复制为 `local/update/updater.exe` 并带 `--apply-update` 启动；设置界面随即退出。
+- `scripts/PortableLauncher.cs`（csc/.NET Framework，C# 5 语法）新增更新模式：等 App 退出、结束同目录残留的 App/Host 进程，用 `app → app.old → 新 app` 的目录改名替换，覆盖 `LightsOut.exe` 与 `LightsOut.portable`，清理暂存后重新启动。失败时写 `local/update/result.txt`，下次启动在顶栏提示。
+- `local/` 不在更新包内，设置与会话记录原地保留；仅便携包支持（无 `LightsOut.portable` 时禁用并说明）。
+- 下载设 45 秒无新数据即判停滞（响应头读完后不受 `HttpClient.Timeout` 约束），停滞或连接错误时换直连重试一次。
+
+打包为 `LightsOut-0.4.86-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。

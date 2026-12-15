@@ -27,8 +27,8 @@
         </Grid.Resources>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
 
-        <Grid Height="56" Background="#F3ECD9" Padding="23,0,0,0" IsHitTestVisible="False">
-            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="0,0,144,0">
+        <Grid Height="56" Background="#F3ECD9" Padding="23,0,0,0">
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="0,0,144,0" IsHitTestVisible="False">
                 <Image x:Name="TitleMark" Width="32" Height="32" AutomationProperties.AccessibilityView="Raw"/>
                 <StackPanel VerticalAlignment="Center" Spacing="2">
                     <StackPanel Orientation="Horizontal" Spacing="8">
@@ -42,7 +42,13 @@
                     </StackPanel>
                 </StackPanel>
             </StackPanel>
-            <Border Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}"/>
+            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" HorizontalAlignment="Right"
+                        Margin="0,0,144,0" IsHitTestVisible="True">
+                <TextBlock x:Name="UpdateNote" FontSize="12" Foreground="{StaticResource Muted}" VerticalAlignment="Center"
+                           MaxWidth="380" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+                <Button x:Name="UpdateButton" Content="检查更新" Click="Update_Click" CornerRadius="15" Padding="12,4"/>
+            </StackPanel>
+            <Border Height="1" VerticalAlignment="Bottom" Background="{StaticResource Edge}" IsHitTestVisible="False"/>
         </Grid>
 
         <NavigationView x:Name="WorkspaceNav" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="176"

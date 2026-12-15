@@ -41,7 +41,12 @@ internal static class Program
                 sent = true;
                 output.Dispose();
             }
-            try { return await RunAsync(args[2..], Reply); }
+            try
+            {
+                var code = await RunAsync(args[2..], Reply);
+                if (args.Contains("--shrink", StringComparer.Ordinal)) await ReopenSettingsAsync();
+                return code;
+            }
             catch (Exception ex) { Reply(new(false, ex.Message)); return 1; }
         }
         if (args.Length == 4 && args[0] == "__work")
@@ -100,6 +105,18 @@ internal static class Program
     }
 
     private static void WriteJson<T>(T value) => Console.WriteLine(JsonSerializer.Serialize(value, JsonFiles.Options));
+
+    /// <summary>
+    /// 精简会话由设置界面发起，应用成功后设置界面会退场。会话结束后把界面叫回来，
+    /// 否则按完 Ctrl+F10 就只剩一个空桌面，必须手动重新启动程序。
+    /// </summary>
+    private static async Task ReopenSettingsAsync()
+    {
+        // 设置界面发现仍是精简会话会直接退出，所以等恢复组件把活动会话记录清掉再启动。
+        for (var attempt = 0; attempt < 25 && File.Exists(SessionStore.ActivePath); attempt++)
+            await Task.Delay(200);
+        SettingsLauncher.Open();
+    }
 
     private const string Help = $"""
         Lights Out · 关灯与窗口恢复

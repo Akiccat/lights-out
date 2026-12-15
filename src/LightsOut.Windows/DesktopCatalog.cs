@@ -62,9 +62,12 @@ public static class DesktopCatalog
                 var style = ReadStyle(hwnd, NativeMethods.GwlStyle);
                 if ((style & NativeMethods.WsChild) != 0) return true;
                 if (NativeMethods.DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
-                result.Add(new WindowInfo(identity, title.ToString(), ClientArea(hwnd), NativeMethods.GetDpiForWindow(hwnd),
+                var extended = ReadStyle(hwnd, NativeMethods.GwlExStyle);
+                var clientArea = ClientArea(hwnd);
+                result.Add(new WindowInfo(identity, title.ToString(), clientArea, NativeMethods.GetDpiForWindow(hwnd),
                     NativeMethods.IsIconic(hwnd), NativeMethods.IsZoomed(hwnd),
-                    (ReadStyle(hwnd, NativeMethods.GwlExStyle) & NativeMethods.ExTopmost) != 0));
+                    (extended & NativeMethods.ExTopmost) != 0,
+                    IsFullscreen(style, extended, clientArea)));
             }
             catch (Exception ex) when (ex is Win32Exception or ArgumentException or InvalidOperationException or OverflowException)
             {
@@ -103,6 +106,23 @@ public static class DesktopCatalog
         var origin = new NativeMethods.Point { X = client.Left, Y = client.Top };
         Check(NativeMethods.ClientToScreen(hwnd, ref origin), "转换客户区物理坐标");
         return new PixelRect(origin.X, origin.Y, checked(client.Right - client.Left), checked(client.Bottom - client.Top));
+    }
+
+    /// <summary>
+    /// 独占全屏：没有标题栏、窗口置顶，并且客户区正好盖满某台显示器。
+    ///
+    /// 独占全屏的游戏自己维护显示模式与鼠标约束，改它的窗口只会和游戏互相打架：实测《赛博朋克 2077》
+    /// 在这种状态下被缩放后，会把系统鼠标锁在一个零尺寸矩形里，恢复窗口后仍然锁着，只能重启游戏。
+    ///
+    /// 无边框窗口不在此列：它同样没有标题栏、也可能正好盖满显示器，但不置顶，尺寸完全听系统的，
+    /// 可以正常缩放与还原。
+    /// </summary>
+    public static bool IsFullscreen(uint style, uint extendedStyle, PixelRect clientArea)
+    {
+        if ((style & NativeMethods.WsCaption) != 0) return false; // 带标题栏的窗口一定不是全屏。
+        if ((extendedStyle & NativeMethods.ExTopmost) == 0) return false; // 无边框窗口不置顶。
+        if (clientArea.IsEmpty) return false;
+        return Displays().Any(d => d.Bounds == clientArea);
     }
 
     internal static uint ReadStyle(nint hwnd, int index)

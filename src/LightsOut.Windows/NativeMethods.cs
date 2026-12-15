@@ -7,7 +7,8 @@ namespace LightsOut.Windows;
 internal static class NativeMethods
 {
     internal const int GwlStyle = -16, GwlExStyle = -20;
-    internal const uint WsChild = 0x40000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000;
+    internal const uint WsChild = 0x40000000, WsCaption = 0x00C00000, WsThickFrame = 0x00040000,
+        WsPopup = 0x80000000;
     internal const uint ExTopmost = 0x8, FrameExStyles = 0x00020301;
     internal const uint SwpNoActivate = 0x10, SwpNoZOrder = 0x4, SwpFrameChanged = 0x20,
         SwpAsync = 0x4000, SwpNoMove = 0x2, SwpNoSize = 0x1, SwpNoOwnerZOrder = 0x200;

@@ -7,7 +7,7 @@ public sealed record WindowIdentity(long Handle, int ProcessId, long ProcessStar
     uint ThreadId, string ClassName, string ProcessName);
 
 public sealed record WindowInfo(WindowIdentity Identity, string Title, PixelRect ClientArea,
-    uint Dpi, bool IsMinimized, bool IsMaximized, bool IsTopmost);
+    uint Dpi, bool IsMinimized, bool IsMaximized, bool IsTopmost, bool IsFullscreen = false);
 
 public sealed record PlacementSnapshot(uint Flags, uint ShowCommand, PixelPoint MinPosition,
     PixelPoint MaxPosition, PixelRect NormalPosition);

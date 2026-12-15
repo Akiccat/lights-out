@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Runtime.InteropServices;
 using LightsOut.Core;
 
@@ -30,6 +29,8 @@ public static class WindowController
             (extended & NativeMethods.ExTopmost) != 0);
         if (snapshot.ClientArea.IsEmpty || !DesktopCatalog.Matches(identity))
             throw new InvalidOperationException("读取期间窗口发生变化，请重试。");
+        if (DesktopCatalog.IsFullscreen(style, extended, snapshot.ClientArea))
+            throw new InvalidOperationException("游戏处于独占全屏模式，请先在游戏内切换为窗口或无边框窗口模式后再应用关灯。");
         return snapshot;
     }
 
@@ -43,7 +44,7 @@ public static class WindowController
         EnsureResponding(hwnd);
         DesktopCatalog.Check(NativeMethods.SetProp(hwnd, session.WindowTag, 1), "设置会话身份标记");
         Validate(session, requireTag: true);
-        armRecovery(); // Persist before any style or placement change.
+        armRecovery(); // Persist before any placement change.
         if (NativeMethods.IsZoomed(hwnd))
         {
             NativeMethods.ShowWindowAsync(hwnd, 9); // SW_RESTORE
@@ -51,11 +52,9 @@ public static class WindowController
             if (NativeMethods.IsZoomed(hwnd)) throw new InvalidOperationException("游戏拒绝从最大化状态还原。");
         }
         Validate(session, requireTag: true);
-        var style = DesktopCatalog.ReadStyle(hwnd, NativeMethods.GwlStyle);
-        var extended = DesktopCatalog.ReadStyle(hwnd, NativeMethods.GwlExStyle);
-        SetStyle(hwnd, NativeMethods.GwlStyle, style & ~(NativeMethods.WsCaption | NativeMethods.WsThickFrame));
-        Validate(session, requireTag: true);
-        SetStyle(hwnd, NativeMethods.GwlExStyle, extended & ~NativeMethods.FrameExStyles);
+        // 不修改窗口样式。实测《赛博朋克 2077》一旦失去 WS_CAPTION 就会把自己当成无边框全屏，
+        // 主动加上 WS_EX_TOPMOST，并改用「屏幕原点 + 缩放前的旧尺寸」限制鼠标，菜单光标因此点不到窗口底部。
+        // 边框由黑边窗口盖住，下面的补偿循环会自动把外框修正到客户区正好落在请求矩形上。
 
         var requested = session.Layout.ClientArea;
         var outer = requested;
@@ -106,18 +105,10 @@ public static class WindowController
         EnsureResponding(hwnd);
         var original = session.Original;
         Validate(session, requireTag: true);
-        // Restore only frame bits changed by this tool; keep unrelated live style changes.
-        const uint styleMask = NativeMethods.WsCaption | NativeMethods.WsThickFrame;
-        var currentStyle = DesktopCatalog.ReadStyle(hwnd, NativeMethods.GwlStyle);
-        var currentExtended = DesktopCatalog.ReadStyle(hwnd, NativeMethods.GwlExStyle);
-        SetStyle(hwnd, NativeMethods.GwlStyle, (currentStyle & ~styleMask) | (original.Style & styleMask));
-        Validate(session, requireTag: true);
-        SetStyle(hwnd, NativeMethods.GwlExStyle,
-            (currentExtended & ~NativeMethods.FrameExStyles) | (original.ExtendedStyle & NativeMethods.FrameExStyles));
-        Validate(session, requireTag: true);
+        // 应用阶段没有改过窗口样式，这里也不碰，避免覆盖游戏自己做的样式调整。
         DesktopCatalog.Check(NativeMethods.SetWindowPos(hwnd, 0, 0, 0, 0, 0,
             NativeMethods.SwpNoZOrder | NativeMethods.SwpNoMove | NativeMethods.SwpNoSize |
-            NativeMethods.SwpNoActivate | NativeMethods.SwpFrameChanged | NativeMethods.SwpAsync), "恢复窗口边框");
+            NativeMethods.SwpNoActivate | NativeMethods.SwpFrameChanged | NativeMethods.SwpAsync), "刷新窗口边框");
 
         // WINDOWPLACEMENT uses workspace coordinates: never feed these to SetWindowPos.
         var saved = original.Placement;
@@ -141,9 +132,6 @@ public static class WindowController
             Validate(session, requireTag: true);
             var readback = new NativeMethods.WindowPlacement { Length = (uint)Marshal.SizeOf<NativeMethods.WindowPlacement>() };
             DesktopCatalog.Check(NativeMethods.GetWindowPlacement(hwnd, ref readback), "回读恢复状态");
-            var framesRestored = (DesktopCatalog.ReadStyle(hwnd, NativeMethods.GwlStyle) & styleMask) == (original.Style & styleMask)
-                && (DesktopCatalog.ReadStyle(hwnd, NativeMethods.GwlExStyle) & NativeMethods.FrameExStyles)
-                    == (original.ExtendedStyle & NativeMethods.FrameExStyles);
             var normalMatches = DesktopCatalog.ToRect(readback.NormalPosition) == saved.NormalPosition;
             var monitors = DesktopCatalog.Displays();
             var originalAreaVisible = monitors.Any(d => Intersects(d.Bounds, original.WindowArea));
@@ -151,7 +139,7 @@ public static class WindowController
                 && monitors.Any(d => Intersects(d.Bounds, DesktopCatalog.ToRect(frame)));
             // Windows may relocate an off-screen saved placement after a topology change.
             var stateMatches = readback.ShowCommand == saved.ShowCommand;
-            if (framesRestored && stateMatches && (normalMatches || (!originalAreaVisible && restoredAreaVisible)))
+            if (stateMatches && (normalMatches || (!originalAreaVisible && restoredAreaVisible)))
             {
                 var actual = DesktopCatalog.ClientArea(hwnd);
                 disarmRecovery();
@@ -182,13 +170,5 @@ public static class WindowController
     {
         if (NativeMethods.SendMessageTimeout(hwnd, 0, 0, 0, 0x2 | 0x20, 300, out _) == 0)
             throw new InvalidOperationException("目标窗口没有响应或权限不足；未继续窗口操作。");
-    }
-
-    private static void SetStyle(nint hwnd, int index, uint value)
-    {
-        NativeMethods.SetLastError(0);
-        var previous = NativeMethods.SetWindowLongPtr(hwnd, index, unchecked((nint)(long)value));
-        var error = Marshal.GetLastWin32Error();
-        if (previous == 0 && error != 0) throw new Win32Exception(error, "修改窗口边框失败。");
     }
 }

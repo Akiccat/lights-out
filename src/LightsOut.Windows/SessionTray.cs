@@ -79,21 +79,7 @@ public sealed partial class BlackoutSession
         finally { TrayNative.DestroyMenu(menu); }
     }
 
-    private static void OpenSettings()
-    {
-        var executable = Path.Combine(AppContext.BaseDirectory, "LightsOut.App.exe");
-        if (!File.Exists(executable))
-            executable = Path.Combine(ProductPaths.Root, "src", "LightsOut.App", "bin", "x64", "Release",
-                "net10.0-windows10.0.26100.0", "win-x64", "LightsOut.App.exe");
-        if (File.Exists(executable))
-        {
-            try
-            {
-                Process.Start(new ProcessStartInfo(executable) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(executable)! })?.Dispose();
-            }
-            catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223) { /* UAC was dismissed. */ }
-        }
-    }
+    private static void OpenSettings() => SettingsLauncher.Open();
 }
 
 internal static class TrayNative

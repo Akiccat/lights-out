@@ -37,6 +37,12 @@ public sealed partial class MainWindow : Window
     private readonly Dictionary<MonitorSection, NavigationViewItem> monitorItems = [];
     private Alignment alignment;
     private RelativePosition? freePosition;
+    private enum UpdatePhase { Idle, Checking, UpToDate, Available, Downloading, Staging, Failed }
+    private UpdatePhase updatePhase;
+    private UpdateRelease? newerRelease;
+    private int updatePercent;
+    private string updateNotice = "";
+    private bool updateRunning;
 
     public MainWindow()
     {
@@ -94,6 +100,11 @@ public sealed partial class MainWindow : Window
         initialized = true;
         try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
         if (loadIssue != null) Status.Text = loadIssue;
+        var updateFailure = UpdateService.ConsumeLastResult();
+        UpdateService.Cleanup();
+        if (updateFailure != null) { updatePhase = UpdatePhase.Failed; updateNotice = "上次更新失败：" + updateFailure; }
+        else if (UpdateService.PortableBlockReason() == null) _ = CheckUpdatesAsync(silent: true);
+        RenderUpdate();
         Activated += async (_, e) =>
         {
             if (!closed && !closing && !busy && !checkingOnActivation && e.WindowActivationState != WindowActivationState.Deactivated)
@@ -209,7 +220,7 @@ public sealed partial class MainWindow : Window
         {
             var games = DesktopCatalog.Windows().Where(g => !g.IsMinimized && g.Identity.ProcessName != "LightsOut.Host")
                 .OrderByDescending(g => g.Identity.ProcessName == preferences.GameProcess)
-                .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId})" }).ToArray();
+                .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId}){(g.IsFullscreen ? "  · 独占全屏，需先切窗口模式" : "")}" }).ToArray();
             Games.ItemsSource = games;
             Games.SelectedItem = games.FirstOrDefault(g => ((WindowInfo)g.Tag).Identity == gameId);
         }
@@ -275,7 +286,7 @@ public sealed partial class MainWindow : Window
         DeleteProfile.IsEnabled = editable && preferences.Profiles.Count > 1;
         foreach (var button in positions) button.IsEnabled = editable;
         ApplyButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
-        ApplyButton.IsEnabled = !busy && Game != null && request != null;
+        ApplyButton.IsEnabled = !busy && Game != null && request != null && !Game.IsFullscreen;
         PauseButton.Visibility = view is { Ready: true, Shrink: false } ? Visibility.Visible : Visibility.Collapsed;
         PauseButton.Content = view?.Paused == true ? "继续关灯" : "暂停关灯";
         RestoreButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
@@ -283,7 +294,117 @@ public sealed partial class MainWindow : Window
         if (view?.RestoreShortcut is { } shortcut && !pending.HasValue)
             RestoreButton.Content = $"恢复窗口 ({shortcut})";
         RestoreButton.IsEnabled = PauseButton.IsEnabled = !busy;
-        if (idle && !busy) Status.Text = inputError ?? (Game == null ? "请选择游戏窗口" : "可以应用布局");
+        if (idle && !busy) Status.Text = inputError ?? (Game == null ? "请选择游戏窗口"
+            : Game.IsFullscreen ? "游戏处于独占全屏，请先在游戏内切换为窗口或无边框窗口模式"
+            : "可以应用布局");
+        RenderUpdate();
+    }
+
+    private void RenderUpdate()
+    {
+        var enabled = !busy && !updateRunning;
+        switch (updatePhase)
+        {
+            case UpdatePhase.Checking: UpdateButton.Content = "检查中…"; enabled = false; break;
+            case UpdatePhase.UpToDate: UpdateButton.Content = "已是最新"; break;
+            case UpdatePhase.Available: UpdateButton.Content = $"更新到 {newerRelease!.Version}"; break;
+            case UpdatePhase.Downloading: UpdateButton.Content = $"下载中 {updatePercent}%"; enabled = false; break;
+            case UpdatePhase.Staging: UpdateButton.Content = "正在安装…"; enabled = false; break;
+            default: UpdateButton.Content = "检查更新"; break;
+        }
+        UpdateButton.IsEnabled = enabled;
+        UpdateNote.Text = updateNotice;
+    }
+
+    private async void Update_Click(object sender, RoutedEventArgs e)
+    {
+        if (busy || updateRunning) return;
+        if (updatePhase == UpdatePhase.Available && newerRelease != null) { await InstallUpdateAsync(); return; }
+        await CheckUpdatesAsync(silent: false);
+    }
+
+    private async Task CheckUpdatesAsync(bool silent)
+    {
+        if (updateRunning) return;
+        if (UpdateService.PortableBlockReason() is { } blocked)
+        { updatePhase = UpdatePhase.Failed; updateNotice = blocked; RenderUpdate(); return; }
+        updateRunning = true;
+        updatePhase = UpdatePhase.Checking;
+        updateNotice = silent ? "" : "正在检查更新…";
+        RenderUpdate();
+        try
+        {
+            var release = await UpdateService.FetchNewerAsync(windowLifetime.Token);
+            if (closed) return;
+            newerRelease = release;
+            if (release is null)
+            {
+                updatePhase = UpdatePhase.UpToDate;
+                updateNotice = $"已是最新版本 {App.ReleaseVersion}";
+            }
+            else
+            {
+                updatePhase = UpdatePhase.Available;
+                updateNotice = $"发现新版本 {release.Version}（当前 {App.ReleaseVersion}）";
+            }
+        }
+        catch (OperationCanceledException) when (closed) { return; }
+        catch (Exception ex)
+        {
+            updatePhase = UpdatePhase.Failed;
+            updateNotice = silent ? "" : "检查更新失败：" + ex.Message;
+        }
+        finally
+        {
+            updateRunning = false;
+            if (!closed) RenderUpdate();
+        }
+    }
+
+    private async Task InstallUpdateAsync()
+    {
+        if (newerRelease is not { } release || updateRunning || busy) return;
+        if (active != null || pending.HasValue)
+        { updateNotice = "请先恢复窗口并结束当前关灯会话，再应用更新。"; RenderUpdate(); return; }
+        if (UpdateService.PortableBlockReason() is { } blocked)
+        { updatePhase = UpdatePhase.Failed; updateNotice = blocked; RenderUpdate(); return; }
+
+        updateRunning = true;
+        busy = true;
+        updatePhase = UpdatePhase.Downloading;
+        updatePercent = 0;
+        updateNotice = $"正在下载 {release.AssetName}";
+        RenderActions();
+        var progress = new Progress<int>(percent =>
+        {
+            if (closed) return;
+            updatePercent = percent;
+            if (updatePhase == UpdatePhase.Downloading) RenderUpdate();
+        });
+        try
+        {
+            await UpdateService.DownloadAsync(release, progress, windowLifetime.Token);
+            if (closed) return;
+            updatePhase = UpdatePhase.Staging;
+            updateNotice = "正在校验并解压更新包…";
+            RenderUpdate();
+            await Task.Run(() => UpdateService.Stage(release, windowLifetime.Token), windowLifetime.Token);
+            updateNotice = "正在重启并应用更新…";
+            RenderUpdate();
+            UpdateService.LaunchUpdater(release, Environment.ProcessId);
+            busy = false;
+            updateRunning = false;
+            Close();
+        }
+        catch (Exception ex)
+        {
+            busy = false;
+            updateRunning = false;
+            if (closed) return;
+            updatePhase = UpdatePhase.Failed;
+            updateNotice = "更新失败：" + ex.Message;
+            RenderActions();
+        }
     }
 
     private async Task ReadSessionAsync(string? notice = null)
@@ -333,7 +454,7 @@ public sealed partial class MainWindow : Window
 
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
-        if (busy || Game is not { } game || Monitor is not { } monitor || request is not { } layout) return;
+        if (busy || Game is not { } game || Monitor is not { } monitor || request is not { } layout || game.IsFullscreen) return;
         busy = true; RenderActions(); Status.Text = "正在保存窗口并应用布局…";
         try
         {
