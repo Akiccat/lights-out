@@ -708,3 +708,15 @@ Host 与 `LightsOut.Windows` 的 `shrink` 逻辑没有改动：命令行 `apply`
 - 边界：0.4.86/0.4.87 里带的仍是旧更新器（固定 app/ + 两个根文件 + 按名字结束进程）；加固从 0.4.88 起生效，自 0.4.88 以后发起的更新才走新规则。
 
 打包为 `LightsOut-0.4.88-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+## 0.4.89 · 下载断开自动重试与续传（2026-12-15）
+
+实机点更新时在 8,536,064 字节（共 77 MB）处报 `Received an unexpected EOF or 0 bytes from the transport stream.`：传输中途断开是 `IOException`，不在原下载重试分支里（只重试了 `HttpRequestException` / `TimeoutException`），且每次重试都从头下。
+
+- `DownloadAsync`：代理 / 直连轮流最多 4 次（间隔 2/4/6 秒），`IOException`、`AuthenticationException`、`HttpRequestException`、`TimeoutException` 都算可重试；全部失败时保留残包并提示「已下 X MB，再点更新会续传」。
+- `DownloadOnceAsync`：已有字节时发 `Range: bytes=<n>-`，206 续写、200（不支持 Range）从头覆盖重下、416 清残包重试；总大小取 `Content-Range` 或 `Content-Length + offset`。
+- `local/update/download.src` 记录残包对应的资产地址，换版本自动丢弃；启动 `Cleanup` 保留 `download.zip` / `download.src`，不再整目录删。
+- 设置界面：下载失败后按钮变「重试更新 X」，点一下直接重试（不重新检查）；只有检查失败才回到「检查更新」且清空候选版本。
+- 本地模拟服务器验证：第一次发送 1/3 后断开 → 第二次自动 `Range` 续传 → 400,863 字节 SHA-256 一致 → Stage 成功。
+
+打包为 `LightsOut-0.4.89-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。

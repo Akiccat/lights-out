@@ -310,6 +310,7 @@ public sealed partial class MainWindow : Window
             case UpdatePhase.Available: UpdateButton.Content = $"更新到 {newerRelease!.Version}"; break;
             case UpdatePhase.Downloading: UpdateButton.Content = $"下载中 {updatePercent}%"; enabled = false; break;
             case UpdatePhase.Staging: UpdateButton.Content = "正在安装…"; enabled = false; break;
+            case UpdatePhase.Failed when newerRelease != null: UpdateButton.Content = $"重试更新 {newerRelease.Version}"; break;
             default: UpdateButton.Content = "检查更新"; break;
         }
         UpdateButton.IsEnabled = enabled;
@@ -319,7 +320,8 @@ public sealed partial class MainWindow : Window
     private async void Update_Click(object sender, RoutedEventArgs e)
     {
         if (busy || updateRunning) return;
-        if (updatePhase == UpdatePhase.Available && newerRelease != null) { await InstallUpdateAsync(); return; }
+        if (updatePhase is UpdatePhase.Available or UpdatePhase.Failed && newerRelease != null)
+        { await InstallUpdateAsync(); return; }
         await CheckUpdatesAsync(silent: false);
     }
 
@@ -352,6 +354,7 @@ public sealed partial class MainWindow : Window
         catch (Exception ex)
         {
             updatePhase = UpdatePhase.Failed;
+            newerRelease = null;
             updateNotice = silent ? "" : "检查更新失败：" + ex.Message;
         }
         finally

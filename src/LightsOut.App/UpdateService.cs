@@ -48,9 +48,18 @@ internal static class UpdateService
     {
         try
         {
-            // 有暂存记录说明更新器还没跑完（例如上次中途被杀），留给它继续；其余情况清掉上次遗留。
+            // 有暂存记录说明更新器还没跑完（例如上次中途被杀），留给它继续；其余情况清掉上次遗留，
+            // 但保留可续传的下载残包（download.zip + download.src），重新打开后点更新仍能接着下。
             if (Directory.Exists(StageDir) && File.Exists(Path.Combine(StageDir, "LightsOut.portable"))) return;
-            if (Directory.Exists(UpdateDir)) Directory.Delete(UpdateDir, recursive: true);
+            if (!Directory.Exists(UpdateDir)) return;
+            foreach (var entry in Directory.GetFileSystemEntries(UpdateDir))
+            {
+                var name = Path.GetFileName(entry);
+                if (name.Equals("download.zip", StringComparison.OrdinalIgnoreCase)
+                    || name.Equals("download.src", StringComparison.OrdinalIgnoreCase)) continue;
+                try { if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true); else File.Delete(entry); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
@@ -172,34 +181,68 @@ internal static class UpdateService
     public static async Task DownloadAsync(UpdateRelease release, IProgress<int> progress, CancellationToken token)
     {
         Directory.CreateDirectory(UpdateDir);
-        TryDelete(ZipPath);
+        // 同一发布资产的残包才续传；换了版本就丢掉旧的。
+        var sourceFile = Path.Combine(UpdateDir, "download.src");
+        try
+        {
+            var same = File.Exists(sourceFile) && File.ReadAllText(sourceFile).Trim() == release.AssetUrl;
+            if (!same) { TryDelete(ZipPath); TryDelete(sourceFile); }
+            File.WriteAllText(sourceFile, release.AssetUrl);
+            if (File.Exists(ZipPath))
+            {
+                var existing = new FileInfo(ZipPath).Length;
+                if (release.AssetSize > 0 && existing >= release.AssetSize) TryDelete(ZipPath);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { TryDelete(ZipPath); }
 
         Exception? failure = null;
-        // 先按系统代理（Clash 等）走；代理不可用或返回错误时再直连重试一次。
-        foreach (var useProxy in new[] { true, false })
+        // 代理 / 直连轮流最多 4 次；断开时保留已下载字节，下一次用 Range 续传（服务器不支持 Range 就自动从头下）。
+        for (var attempt = 0; attempt < 4; attempt++)
         {
             try
             {
-                await DownloadOnceAsync(release, progress, useProxy, token);
+                await DownloadOnceAsync(release, progress, useProxy: attempt % 2 == 0, token);
                 failure = null;
                 break;
             }
-            catch (HttpRequestException ex) { failure = ex; TryDelete(ZipPath); }
-            catch (TimeoutException ex) { failure = ex; TryDelete(ZipPath); }
+            catch (Exception ex) when ((ex is HttpRequestException or IOException or TimeoutException
+                or System.Security.Authentication.AuthenticationException) && !token.IsCancellationRequested)
+            {
+                failure = ex;
+                if (attempt < 3)
+                {
+                    try { await Task.Delay(TimeSpan.FromSeconds(2 + attempt * 2), token); }
+                    catch (OperationCanceledException) { throw; }
+                }
+            }
         }
-        if (failure is not null) throw new HttpRequestException("下载更新失败：" + failure.Message, failure);
+        if (failure is not null)
+        {
+            var kept = File.Exists(ZipPath) ? new FileInfo(ZipPath).Length : 0;
+            var reason = failure is IOException or System.Security.Authentication.AuthenticationException
+                ? "下载连接中断" : failure.Message;
+            throw new HttpRequestException(kept > 0
+                ? $"{reason}（已下 {kept / 1048576.0:F1} MB，再点更新会续传）" : reason, failure);
+        }
 
         token.ThrowIfCancellationRequested();
         var length = new FileInfo(ZipPath).Length;
         if (release.AssetSize > 0 && length != release.AssetSize)
+        {
+            TryDelete(ZipPath);
             throw new InvalidDataException($"下载大小不符（{length} / {release.AssetSize}），文件可能不完整。");
+        }
         if (release.Sha256 is { Length: 64 } expected)
         {
             using var sha = SHA256.Create();
             await using var stream = File.OpenRead(ZipPath);
             var actual = Convert.ToHexString(await sha.ComputeHashAsync(stream, token));
             if (!actual.Equals(expected, StringComparison.OrdinalIgnoreCase))
+            {
+                TryDelete(ZipPath);
                 throw new InvalidDataException("下载文件的 SHA-256 与发布摘要不一致，已丢弃。");
+            }
         }
     }
 
@@ -237,22 +280,51 @@ internal static class UpdateService
 
     private static async Task DownloadOnceAsync(UpdateRelease release, IProgress<int> progress, bool useProxy, CancellationToken token)
     {
+        long offset = 0;
+        if (File.Exists(ZipPath))
+        {
+            offset = new FileInfo(ZipPath).Length;
+            if (release.AssetSize > 0 && offset > release.AssetSize) { TryDelete(ZipPath); offset = 0; }
+        }
         using var client = new HttpClient(new HttpClientHandler { UseProxy = useProxy }) { Timeout = TimeSpan.FromSeconds(30) };
         client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
-        using var response = await client.GetAsync(release.AssetUrl, HttpCompletionOption.ResponseHeadersRead, token);
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException($"GitHub 返回 {(int)response.StatusCode} {response.ReasonPhrase}。");
-        var total = response.Content.Headers.ContentLength ?? release.AssetSize;
+        using var request = new HttpRequestMessage(HttpMethod.Get, release.AssetUrl);
+        if (offset > 0) request.Headers.Range = new System.Net.Http.Headers.RangeHeaderValue(offset, null);
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        long start;
+        if (response.StatusCode == System.Net.HttpStatusCode.PartialContent) start = offset;
+        else if (response.IsSuccessStatusCode)
+        {
+            // 服务器没理 Range（返回 200 整包）就从头覆盖。
+            start = 0;
+            if (offset > 0) TryDelete(ZipPath);
+        }
+        else if (response.StatusCode == System.Net.HttpStatusCode.RequestedRangeNotSatisfiable)
+        {
+            TryDelete(ZipPath);
+            throw new HttpRequestException("续传位置已失效，将重新下载。");
+        }
+        else throw new HttpRequestException($"GitHub 返回 {(int)response.StatusCode} {response.ReasonPhrase}。");
+
+        long total = start + (response.Content.Headers.ContentLength ?? 0);
+        if (response.Content.Headers.ContentRange is { Length: { } rangeTotal } && rangeTotal > 0) total = rangeTotal;
+        if (total <= 0) total = release.AssetSize;
+
         // 读了响应头就不再受 HttpClient.Timeout 约束；卡死的代理会永远停住，所以每 45 秒没有新数据就算停滞，
-        // 交给外层换直连重试。
+        // 交给外层换线路，保留已下载字节续传。
         using var stall = CancellationTokenSource.CreateLinkedTokenSource(token);
         stall.CancelAfter(TimeSpan.FromSeconds(45));
         try
         {
             await using var network = await response.Content.ReadAsStreamAsync(stall.Token);
-            await using var file = new FileStream(ZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            await using var file = new FileStream(ZipPath, start > 0 ? FileMode.Open : FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
+            if (start > 0)
+            {
+                file.SetLength(start);
+                file.Seek(start, SeekOrigin.Begin);
+            }
             var buffer = new byte[81920];
-            long done = 0;
+            long done = start;
             var reported = -1;
             int read;
             while ((read = await network.ReadAsync(buffer, stall.Token)) > 0)
