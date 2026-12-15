@@ -698,3 +698,13 @@ Host 与 `LightsOut.Windows` 的 `shrink` 逻辑没有改动：命令行 `apply`
 版本号递增以发布一个高于 0.4.86 的 Release，用于实机验证「检查更新 → 下载校验 → 替换并重启」整条链路；功能与 0.4.86 相同。
 
 打包为 `LightsOut-0.4.87-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+## 0.4.88 · 限流兜底与更新器加固（2026-12-15）
+
+实测点「检查更新」遇到 403：匿名 `api.github.com` 每出口 IP 每小时只有 60 次，共享代理出口被用尽（响应带 `X-RateLimit-Reset`）。
+
+- `UpdateService`：API 返回 403 且带 `X-RateLimit-Remaining` 时抛 `RateLimitException`（含恢复时间），`FetchNewerAsync` 自动转 `FetchViaWebAsync` —— 读 `https://github.com/Akiccat/lights-out/releases/latest` 的 302 目标拿标签（不占 API 配额），按 `LightsOut-<版本>-win-x64.zip` 拼下载地址并用响应头探测大小；无官方 sha256，由 `Stage` 的包内版本标记与文件清单核验兜底。两条路都失败时报错同时说明限流恢复时间和网页通道原因。
+- `scripts/PortableLauncher.cs`：更新器改为结束**所有从 `root\app\` 启动的进程**（不再按固定 exe 名字），并同步暂存根目录下除 `local` 外的全部目录与文件（`LightsOut.portable` 最后写），未来根级新增文件或常驻程序也能随更新落地。
+- 边界：0.4.86/0.4.87 里带的仍是旧更新器（固定 app/ + 两个根文件 + 按名字结束进程）；加固从 0.4.88 起生效，自 0.4.88 以后发起的更新才走新规则。
+
+打包为 `LightsOut-0.4.88-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。

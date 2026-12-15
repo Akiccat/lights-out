@@ -18,6 +18,8 @@ internal sealed record UpdateRelease(string Tag, Version Version, string AssetNa
 internal static class UpdateService
 {
     private const string ReleasesApi = "https://api.github.com/repos/Akiccat/lights-out/releases/latest";
+    private const string ReleasesWeb = "https://github.com/Akiccat/lights-out/releases/latest";
+    private const string ReleasesDownload = "https://github.com/Akiccat/lights-out/releases/download";
     private static readonly string UpdateDir = Path.Combine(ProductPaths.Root, "local", "update");
     private static readonly string StageDir = Path.Combine(UpdateDir, "stage");
     private static readonly string ZipPath = Path.Combine(UpdateDir, "download.zip");
@@ -56,6 +58,22 @@ internal static class UpdateService
     /// <summary>返回比当前版本新的 Release；已是最新或本地版本更高时返回 null。</summary>
     public static async Task<UpdateRelease?> FetchNewerAsync(CancellationToken token)
     {
+        try { return await FetchViaApiAsync(token); }
+        catch (RateLimitException limited)
+        {
+            // 匿名 API 每出口 IP 每小时只有 60 次（共享代理出口很容易用完）；换成网页重定向通道，它不占这个配额。
+            try { return await FetchViaWebAsync(token); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new InvalidOperationException($"{limited.Message}；网页通道也未能确认最新版本：{ex.Message}");
+            }
+        }
+    }
+
+    private sealed class RateLimitException(string message) : Exception(message);
+
+    private static async Task<UpdateRelease?> FetchViaApiAsync(CancellationToken token)
+    {
         using var document = await GetJsonAsync(ReleasesApi, token);
         var root = document.RootElement;
         var tag = root.TryGetProperty("tag_name", out var tagProperty) ? tagProperty.GetString() : null;
@@ -86,6 +104,69 @@ internal static class UpdateService
         var sha256 = digest is not null && digest.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase) ? digest[7..] : null;
         var page = root.TryGetProperty("html_url", out var h) && h.ValueKind == JsonValueKind.String ? h.GetString() ?? "" : "";
         return new UpdateRelease(tag, version, name, url, size, sha256, page);
+    }
+
+    /// <summary>
+    /// 网页通道兜底：/releases/latest 会 302 到 /releases/tag/vX.Y.Z，不需要 API 配额。
+    /// 资产地址按发布工作流的固定命名拼出，大小用响应头探测；拿不到官方 sha256，由 Stage 的包内版本标记兜底校验。
+    /// </summary>
+    private static async Task<UpdateRelease?> FetchViaWebAsync(CancellationToken token)
+    {
+        Uri? location = null;
+        Exception? failure = null;
+        foreach (var useProxy in new[] { true, false })
+        {
+            try
+            {
+                using var client = new HttpClient(new HttpClientHandler { UseProxy = useProxy, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(20) };
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
+                using var response = await client.GetAsync(ReleasesWeb, HttpCompletionOption.ResponseHeadersRead, token);
+                if (response.Headers.Location is { } target)
+                {
+                    location = target.IsAbsoluteUri ? target : new Uri(new Uri(ReleasesWeb), target);
+                    break;
+                }
+                throw new HttpRequestException($"网页通道返回 {(int)response.StatusCode} {response.ReasonPhrase}。");
+            }
+            catch (HttpRequestException ex) { failure = ex; }
+            catch (TaskCanceledException) when (!token.IsCancellationRequested)
+            { failure = new TimeoutException("连接 GitHub 超时。"); }
+        }
+        if (location is null) throw failure ?? new HttpRequestException("无法连接 GitHub。");
+        var segments = location.AbsolutePath.TrimEnd('/').Split('/');
+        var tag = segments.Length >= 2 && segments[^2] == "tag" ? segments[^1] : "";
+        if (string.IsNullOrWhiteSpace(tag) || !Version.TryParse(tag.TrimStart('v', 'V'), out var version))
+            throw new InvalidDataException("网页通道返回的版本标签无法识别。");
+        if (!Version.TryParse(App.ReleaseVersion, out var current) || version <= current) return null;
+
+        var assetName = $"LightsOut-{version.ToString(3)}-win-x64.zip";
+        var assetUrl = $"{ReleasesDownload}/{tag}/{assetName}";
+        long size = 0;
+        foreach (var useProxy in new[] { true, false })
+        {
+            try
+            {
+                using var client = new HttpClient(new HttpClientHandler { UseProxy = useProxy }) { Timeout = TimeSpan.FromSeconds(20) };
+                client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", UserAgent);
+                using var probe = await client.GetAsync(assetUrl, HttpCompletionOption.ResponseHeadersRead, token);
+                if (probe.IsSuccessStatusCode) { size = probe.Content.Headers.ContentLength ?? 0; break; }
+            }
+            catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException) && !token.IsCancellationRequested) { }
+        }
+        return new UpdateRelease(tag, version, assetName, assetUrl, size, null, $"https://github.com/Akiccat/lights-out/releases/tag/{tag}");
+    }
+
+    private static string DescribeReset(HttpResponseMessage response)
+    {
+        if (response.Headers.TryGetValues("X-RateLimit-Reset", out var values)
+            && long.TryParse(values.FirstOrDefault(), out var epoch))
+        {
+            var local = DateTimeOffset.FromUnixTimeSeconds(epoch).ToLocalTime();
+            var remaining = local - DateTimeOffset.Now;
+            if (remaining > TimeSpan.Zero)
+                return remaining.TotalMinutes >= 1 ? $"约 {local:HH:mm} 恢复" : $"约 {Math.Max(1, (int)remaining.TotalSeconds)} 秒后恢复";
+        }
+        return "稍后恢复";
     }
 
     public static async Task DownloadAsync(UpdateRelease release, IProgress<int> progress, CancellationToken token)
@@ -209,10 +290,10 @@ internal static class UpdateService
                 using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
                 if (response.StatusCode == System.Net.HttpStatusCode.NotFound)
                     throw new InvalidOperationException("仓库还没有发布版本。");
+                if (response.StatusCode == System.Net.HttpStatusCode.Forbidden && response.Headers.Contains("X-RateLimit-Remaining"))
+                    throw new RateLimitException($"GitHub 匿名接口已限流（每出口 IP 60 次/小时，{DescribeReset(response)}）");
                 if (!response.IsSuccessStatusCode)
-                    throw new HttpRequestException(response.StatusCode == System.Net.HttpStatusCode.Forbidden
-                        ? "GitHub 返回 403，可能触发了匿名访问频率限制，稍后再试。"
-                        : $"GitHub 返回 {(int)response.StatusCode} {response.ReasonPhrase}。");
+                    throw new HttpRequestException($"GitHub 返回 {(int)response.StatusCode} {response.ReasonPhrase}。");
                 await using var stream = await response.Content.ReadAsStreamAsync(token);
                 return await JsonDocument.ParseAsync(stream, cancellationToken: token);
             }

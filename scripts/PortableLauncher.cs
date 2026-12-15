@@ -52,14 +52,23 @@ internal static class PortableLauncher
                 try { using (var parent = Process.GetProcessById(pid)) parent.WaitForExit(30000); }
                 catch (ArgumentException) { }
             }
-            StopOwnProcesses(root, "LightsOut.App", 10000);
-            StopOwnProcesses(root, "LightsOut.Host", 10000);
+            // 结束所有从 app 目录启动的进程（不限 exe 名字）：未来新增的常驻程序也会被替换。
+            StopAppProcesses(root, 10000);
             Thread.Sleep(400);
 
-            var appDir = Path.Combine(root, "app");
-            var newApp = Path.Combine(stage, "app");
-            Retry(delegate { ReplaceDirectory(newApp, appDir); });
-            Retry(delegate { File.Copy(Path.Combine(stage, "LightsOut.exe"), Path.Combine(root, "LightsOut.exe"), true); });
+            // 同步暂存根目录下除 local 外的全部条目：以后在根级新增的文件或目录也会随更新落地。
+            foreach (var directory in Directory.GetDirectories(stage))
+            {
+                var name = Path.GetFileName(directory);
+                if (name.Equals("local", StringComparison.OrdinalIgnoreCase)) continue;
+                Retry(delegate { ReplaceDirectory(directory, Path.Combine(root, name)); });
+            }
+            foreach (var file in Directory.GetFiles(stage))
+            {
+                var name = Path.GetFileName(file);
+                if (name.Equals("LightsOut.portable", StringComparison.OrdinalIgnoreCase)) continue; // 版本标记最后写
+                Retry(delegate { File.Copy(file, Path.Combine(root, name), true); });
+            }
             Retry(delegate { File.Copy(Path.Combine(stage, "LightsOut.portable"), Path.Combine(root, "LightsOut.portable"), true); });
 
             File.WriteAllText(result, "ok");
@@ -75,19 +84,25 @@ internal static class PortableLauncher
         }
     }
 
-    // 结束仍占用 app 目录的旧进程（设置界面、常驻 Host 及其 worker）。
-    private static void StopOwnProcesses(string root, string processName, int timeoutMs)
+    // 结束仍占用 app 目录的旧进程（设置界面、常驻 Host、worker 以及以后可能新增的任何 exe）。
+    private static void StopAppProcesses(string root, int timeoutMs)
     {
-        var prefix = Path.Combine(root, "app") + Path.DirectorySeparatorChar;
+        var prefix = Path.Combine(Path.GetFullPath(root), "app") + Path.DirectorySeparatorChar;
         var deadline = Environment.TickCount + timeoutMs;
         while (true)
         {
             var alive = new List<Process>();
-            foreach (var process in Process.GetProcessesByName(processName))
+            foreach (var process in Process.GetProcesses())
             {
                 try
                 {
-                    var path = process.MainModule.FileName;
+                    string path = null;
+                    try
+                    {
+                        var module = process.MainModule;
+                        if (module != null) path = module.FileName;
+                    }
+                    catch { path = null; }
                     if (path != null && path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                     {
                         if (!process.HasExited) alive.Add(process);
