@@ -30,8 +30,18 @@ public static class WindowController
         if (snapshot.ClientArea.IsEmpty || !DesktopCatalog.Matches(identity))
             throw new InvalidOperationException("读取期间窗口发生变化，请重试。");
         if (DesktopCatalog.IsFullscreen(style, extended, snapshot.ClientArea))
-            throw new InvalidOperationException("游戏处于独占全屏模式，请先在游戏内切换为窗口或无边框窗口模式后再应用关灯。");
+            throw new InvalidOperationException("游戏处于全屏或无边框全屏，请先在游戏内切换为「窗口化」模式（带标题栏）后再应用关灯。");
         return snapshot;
+    }
+
+    /// <summary>
+    /// 应用成功后设置界面会关闭；关闭前由仍在前台的设置进程把游戏切回前台，
+    /// 会话进程收到前台变化事件后立刻显示黑边，不必再等用户点一下游戏画面。
+    /// </summary>
+    public static bool BringToForeground(long handle)
+    {
+        var hwnd = (nint)handle;
+        return NativeMethods.IsWindow(hwnd) && NativeMethods.IsWindowVisible(hwnd) && NativeMethods.SetForegroundWindow(hwnd);
     }
 
     // These methods execute only inside a time-bounded child process. Some foreign-window

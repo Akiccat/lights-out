@@ -220,7 +220,7 @@ public sealed partial class MainWindow : Window
         {
             var games = DesktopCatalog.Windows().Where(g => !g.IsMinimized && g.Identity.ProcessName != "LightsOut.Host")
                 .OrderByDescending(g => g.Identity.ProcessName == preferences.GameProcess)
-                .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId}){(g.IsFullscreen ? "  · 独占全屏，需先切窗口模式" : "")}" }).ToArray();
+                .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId}){(g.IsFullscreen ? "  · 全屏/无边框全屏，需先切「窗口化」模式" : "")}" }).ToArray();
             Games.ItemsSource = games;
             Games.SelectedItem = games.FirstOrDefault(g => ((WindowInfo)g.Tag).Identity == gameId);
         }
@@ -295,7 +295,7 @@ public sealed partial class MainWindow : Window
             RestoreButton.Content = $"恢复窗口 ({shortcut})";
         RestoreButton.IsEnabled = PauseButton.IsEnabled = !busy;
         if (idle && !busy) Status.Text = inputError ?? (Game == null ? "请选择游戏窗口"
-            : Game.IsFullscreen ? "游戏处于独占全屏，请先在游戏内切换为窗口或无边框窗口模式"
+            : Game.IsFullscreen ? "游戏处于全屏或无边框全屏，请先在游戏内切换为「窗口化」模式（带标题栏）再应用"
             : "可以应用布局");
         RenderUpdate();
     }
@@ -466,7 +466,11 @@ public sealed partial class MainWindow : Window
             // 应用成功后设置界面就退场，会话按精简模式启动：只留恢复入口，不再占用屏幕。
             var result = await HostClient.ApplyAsync(game, monitor, layout, true, profile.Clip);
             busy = false;
-            if (result.Success) { await CloseAfterCleanupAsync(); return; }
+            if (result.Success)
+            {
+                WindowController.BringToForeground(game.Identity.Handle);
+                await CloseAfterCleanupAsync(); return;
+            }
             await ReadSessionAsync(result.Message);
         }
         catch (Exception ex) { busy = false; await ReadSessionAsync(ex.Message); }

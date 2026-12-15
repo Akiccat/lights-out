@@ -109,18 +109,15 @@ public static class DesktopCatalog
     }
 
     /// <summary>
-    /// 独占全屏：没有标题栏、窗口置顶，并且客户区正好盖满某台显示器。
+    /// 全屏 / 无边框全屏：没有标题栏，并且客户区正好盖满某台显示器。
     ///
-    /// 独占全屏的游戏自己维护显示模式与鼠标约束，改它的窗口只会和游戏互相打架：实测《赛博朋克 2077》
-    /// 在这种状态下被缩放后，会把系统鼠标锁在一个零尺寸矩形里，恢复窗口后仍然锁着，只能重启游戏。
-    ///
-    /// 无边框窗口不在此列：它同样没有标题栏、也可能正好盖满显示器，但不置顶，尺寸完全听系统的，
-    /// 可以正常缩放与还原。
+    /// 这类窗口的渲染与鼠标坐标由游戏按显示器分辨率自己维护，外部缩放后不会重新校准：实测《赛博朋克 2077》
+    /// 的「无边框窗口」原始样式就是无标题栏 + 盖满屏幕，被缩放后会被游戏加上置顶，并把系统鼠标锁在
+    /// 旧分辨率中心（恢复窗口前一直锁着）。所以关灯只接受真正可缩放的「窗口化」窗口（带标题栏）。
     /// </summary>
     public static bool IsFullscreen(uint style, uint extendedStyle, PixelRect clientArea)
     {
         if ((style & NativeMethods.WsCaption) != 0) return false; // 带标题栏的窗口一定不是全屏。
-        if ((extendedStyle & NativeMethods.ExTopmost) == 0) return false; // 无边框窗口不置顶。
         if (clientArea.IsEmpty) return false;
         return Displays().Any(d => d.Bounds == clientArea);
     }
