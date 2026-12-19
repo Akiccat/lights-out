@@ -26,9 +26,11 @@ public sealed partial class MainWindow
         Canvas.SetLeft(GameArea, left * scale);
         Canvas.SetTop(GameArea, top * scale);
         var cm = plan.EstimatedWidthCm / area.Width;
+        var travel = bounds.Width - area.Width;
+        SizeDiagram.SetPosition(travel > 0 ? (double)left / travel : .5);
         BlackMargins.Text = $"黑边（cm）  上 {top * cm:0.#}  ·  下 {(bounds.Bottom - area.Bottom) * cm:0.#}" +
             $"  ·  左 {left * cm:0.#}  ·  右 {(bounds.Right - area.Right) * cm:0.#}";
-        UpdateScan(area);
+        PositionSummary.Text = freePosition.HasValue ? "自由位置" : PositionNames[(int)alignment];
     }
 
     private void PreviewPointerPressed(object sender, PointerRoutedEventArgs e)
@@ -42,6 +44,7 @@ public sealed partial class MainWindow
         startLeft = Canvas.GetLeft(GameArea);
         startTop = Canvas.GetTop(GameArea);
         moved = false;
+        SizeDiagram.SetDragging(true);
         e.Handled = true;
     }
 
@@ -93,7 +96,9 @@ public sealed partial class MainWindow
 
     private void PreviewCaptureLost(object sender, PointerRoutedEventArgs e)
     {
-        if (e.Pointer.PointerId == dragPointer?.PointerId) dragPointer = null;
+        if (e.Pointer.PointerId != dragPointer?.PointerId) return;
+        dragPointer = null;
+        SizeDiagram.SetDragging(false);
     }
 
     private void EndPreviewDrag()
@@ -101,5 +106,6 @@ public sealed partial class MainWindow
         if (dragPointer is not { } pointer) return;
         dragPointer = null;
         PanelCanvas.ReleasePointerCapture(pointer);
+        SizeDiagram.SetDragging(false);
     }
 }

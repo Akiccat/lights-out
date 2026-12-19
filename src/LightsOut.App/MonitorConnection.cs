@@ -56,7 +56,7 @@ public sealed partial class MonitorPanel
 
     private async void ConnectionTimer_Tick(object? sender, object e)
     {
-        if (working || connectionCheck != null || lifetime.IsCancellationRequested) return;
+        if (working || modeCheck != null || connectionCheck != null || lifetime.IsCancellationRequested) return;
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
         checkCancellation = cancellation;
         try
@@ -70,7 +70,7 @@ public sealed partial class MonitorPanel
             checkCancellation = null;
         }
         if (connectionChanged && !working && !lifetime.IsCancellationRequested)
-            await WorkAsync(() => Task.CompletedTask);
+            await RequestPageAsync();
     }
 
     private async Task CheckConnectionAsync(CancellationToken token)
@@ -193,9 +193,9 @@ public sealed partial class MonitorPanel
 
     private async Task RenderCompanionPageAsync(bool? expectedInstalled = null)
     {
-        ToolsList.Children.Add(Label("电视上的应用名为「Lights Out 显示器控制」。它常驻电视，重启或 ADB 被系统关掉后会自己把 ADB 重新打开，同时负责读取响应时间、HDR 色调映射和色域等少数画质参数。"));
+        if (LoadingRows.Children.Count == 0) ShowPlaceholders();
         bool installed;
-        try { installed = await MonitorCompanion.InstalledAsync(adb, Token); }
+        try { installed = await ReadForPageAsync(ct => MonitorCompanion.InstalledAsync(adb, ct)); }
         catch (Exception ex) when (ex is IOException or TimeoutException)
         {
             ControlRow("安装状态", Label("检测失败"));
@@ -209,31 +209,35 @@ public sealed partial class MonitorPanel
             string status;
             try
             {
-                version = await MonitorCompanion.VersionAsync(adb, Token);
+                version = await ReadForPageAsync(ct => MonitorCompanion.VersionAsync(adb, ct));
                 status = version.Protocol == 1 ? "正常" : $"协议 {version.Protocol} 与电脑端不兼容";
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { status = ex.Message; }
             ControlRow("组件通信", Label(status));
             if (version != null) ControlRow("组件版本", Label(DescribeVersion(version)));
+            else RevealThrough("组件版本");
             try
             {
-                var health = await MonitorCompanion.HealthAsync(adb, Token);
+                var health = await ReadForPageAsync(ct => MonitorCompanion.HealthAsync(adb, ct));
                 ControlRow("保活状态", Label(health.Describe()));
                 // 待机把包停掉之后，电视端自己起不来；能连上就说明 ADB 还在，直接把界面拉起来。
                 if (!health.Ok) ToolsList.Children.Add(ActionButton("在电视上打开组件界面", OpenCompanionAsync));
             }
             catch (Exception ex) when (ex is IOException or TimeoutException) { ControlRow("保活状态", Label(ex.Message)); }
         }
+        else RevealThrough("保活状态");
         // 两样东西合成一步：画质读取工具（读写面板原生寄存器）和保活组件（看门狗）。
         // 分成两个按钮只会让人漏掉其中一个，而漏掉工具就等于还在跑旧代码。
-        bool? deployed = await MonitorTool.DeployedAsync(adb, Token);
+        bool? deployed = await ReadForPageAsync(ct => MonitorTool.DeployedAsync(adb, ct));
         ControlRow("画质读取工具", Label(deployed switch { true => "已部署", false => "未部署", _ => "检测失败" }));
-        ToolsList.Children.Add(Label("面板底层的原生参数（背光、色彩空间、320Hz、FreeSync 等）由一个小工具读取，电视恢复出厂会清空缓存。部署时会一并换成随包的新版本。"));
+        ToolsList.Children.Add(Hint("显示器恢复出厂设置后，需要重新部署画质读取工具。"));
         string installLabel = !installed ? "部署必要组件"
-            : version is { Outdated: true } ? $"部署必要组件（组件可更新到 {MonitorCompanion.Bundled.Name}）"
-            : "重新部署必要组件";
-        ToolsList.Children.Add(ActionButton(installLabel, () => ChangeCompanionAsync(install: true)));
-        if (installed) ToolsList.Children.Add(ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)));
+            : version is { Outdated: true } ? $"更新至 {MonitorCompanion.Bundled.Name}" : "重新部署必要组件";
+        var install = ActionButton(installLabel, () => ChangeCompanionAsync(install: true));
+        if (!installed || version is { Outdated: true }) install.Style = PrimaryAction;
+        ToolsList.Children.Add(installed
+            ? ActionRow(install, ActionButton("卸载电视端组件", () => ChangeCompanionAsync(install: false)))
+            : ActionRow(install));
 
         Notice.Text = expectedInstalled switch
         {
@@ -241,7 +245,7 @@ public sealed partial class MonitorPanel
             false when !installed => "已卸载，电视已确认。",
             true => "安装命令已结束，电视仍报告组件未安装。",
             false => "卸载命令已结束，电视仍报告组件已安装。",
-            null => $"已检测 · {wirelessModel ?? adb.Device}"
+            null => ""
         };
     }
 

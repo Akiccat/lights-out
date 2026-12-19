@@ -36,9 +36,28 @@ internal sealed record SizeProfile(string Id, Preset Mode, string Name = "", dou
 }
 
 internal sealed record ProfileSettings(int Version, string SelectedId, List<SizeProfile> Profiles,
-    string? DeviceId, Dictionary<string, double> Panels, string? GameProcess)
+    string? DeviceId, Dictionary<string, double> Panels, string? GameProcess,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LaunchPath = null,
+    WindowScaling Scaling = WindowScaling.ThumbnailOnly, bool PreferBorderless = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] List<string>? LaunchHistory = null)
 {
     internal const int CurrentVersion = 4;
+
+    // 旧版只存了 LaunchPath。把它一起纳入历史，但文件失效时不能擅自选中另一款游戏。
+    internal ProfileSettings RefreshLaunchHistory(string? selection = null)
+    {
+        var history = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var current = WindowedGame.ExistingPath(selection ?? LaunchPath);
+        if (current != null && seen.Add(current)) history.Add(current);
+        if (selection != null && WindowedGame.ExistingPath(LaunchPath) is { } last && seen.Add(last))
+            history.Add(last);
+        foreach (var entry in LaunchHistory ?? [])
+            if (WindowedGame.ExistingPath(entry) is { } path && seen.Add(path)) history.Add(path);
+
+        if (LaunchPath == current && history.SequenceEqual(LaunchHistory ?? [])) return this;
+        return this with { LaunchPath = current, LaunchHistory = history };
+    }
 
     internal static ProfileSettings Defaults()
     {
@@ -56,6 +75,11 @@ internal sealed record ProfileSettings(int Version, string SelectedId, List<Size
         if (version is >= 2 and <= CurrentVersion)
         {
             var settings = root.Deserialize<ProfileSettings>(JsonFiles.Options) ?? throw new InvalidDataException();
+            if (root.TryGetProperty("launchByPreset", out var launch) && launch.ValueKind == JsonValueKind.True)
+                settings = settings with { Scaling = WindowScaling.PositionOnly };
+            if (settings.LaunchPath == null && root.TryGetProperty("cyberpunkPath", out var legacy) &&
+                legacy.ValueKind == JsonValueKind.String && WindowedGame.ValidPath(legacy.GetString()))
+                settings = settings with { LaunchPath = legacy.GetString(), Scaling = WindowScaling.PositionOnly };
             settings.Validate();
             if (version == CurrentVersion) return settings;
             settings = MigrateFactoryNames(settings);

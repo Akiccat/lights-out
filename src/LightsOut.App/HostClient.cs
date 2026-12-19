@@ -12,14 +12,17 @@ internal static class HostClient
     {
         get
         {
-            var candidates = new[]
-            {
-                Path.Combine(AppContext.BaseDirectory, "LightsOut.Host.exe"),
-                Path.Combine(ProductPaths.Root, "src", "LightsOut.Host", "bin", "x64", "Release", "net10.0-windows", "win-x64", "LightsOut.Host.exe")
-            };
-            return candidates.FirstOrDefault(File.Exists) ?? throw new FileNotFoundException("找不到 LightsOut.Host.exe，请完整解压便携包。");
+            var bundled = Path.Combine(AppContext.BaseDirectory, "LightsOut.Host.exe");
+            if (File.Exists(bundled)) return bundled;
+            // 从源码编译时，App 和 Host 要取同一套输出，防止另一目录的旧 Host 不认识新的缩放参数。
+            var platform = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Parent?.Parent?.Name == "x64" ? "x64" : "";
+            var built = Path.Combine(ProductPaths.Root, "src", "LightsOut.Host", "bin", platform,
+                "Release", "net10.0-windows", "win-x64", "LightsOut.Host.exe");
+            return File.Exists(built) ? built : throw new FileNotFoundException("找不到 LightsOut.Host.exe，请完整解压便携包。");
         }
     }
+
+    internal static void CheckAvailable() => _ = HostExecutable;
 
     private static ProcessStartInfo StartInfo(IEnumerable<string> args)
     {
@@ -29,7 +32,8 @@ internal static class HostClient
         return start;
     }
 
-    public static async Task<OperationResult> ApplyAsync(WindowInfo game, DisplayInfo display, LayoutRequest layout, bool shrink, bool clip)
+    public static async Task<OperationResult> ApplyAsync(WindowInfo game, DisplayInfo display, LayoutRequest layout,
+        bool shrink, bool clip, WindowScaling scaling)
     {
         var token = Guid.NewGuid().ToString("N");
         using var server = new NamedPipeServerStream("LightsOut.Start." + token, PipeDirection.In, 1,
@@ -51,6 +55,9 @@ internal static class HostClient
             args.AddRange(["--target-inches", layout.TargetDiagonalInches.ToString("R", CultureInfo.InvariantCulture)]);
         if (layout.Ratio is { } ratio) args.AddRange(["--ratio", ratio.ToString()]);
         if (clip) args.Add("--clip");
+        if (scaling == WindowScaling.DirectUnlock) args.Add("--direct-unlock");
+        if (scaling == WindowScaling.PositionOnly) args.Add("--position-only");
+        if (scaling == WindowScaling.ThumbnailOnly) args.Add("--thumbnail-only");
         if (shrink) args.Add("--shrink");
         using var process = Process.Start(StartInfo(args)) ?? throw new IOException("无法启动窗口管理程序。");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(70));

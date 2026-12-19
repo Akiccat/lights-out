@@ -1,0 +1,55 @@
+<UserControl x:Class="LightsOut.App.PreviewScene"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" IsTabStop="False">
+    <UserControl.Resources>
+        <SolidColorBrush x:Key="DialPaper" Color="#F2EBDC"/>
+        <SolidColorBrush x:Key="ScaleInk" Color="#998D7A"/>
+        <Style x:Key="Finder" TargetType="Border">
+            <Setter Property="Width" Value="12"/>
+            <Setter Property="Height" Value="12"/>
+            <Setter Property="BorderBrush" Value="{StaticResource GraphiteBrush}"/>
+        </Style>
+    </UserControl.Resources>
+    <Grid Background="{StaticResource DialPaper}" SizeChanged="ArrangeChart">
+        <Grid x:Name="Corners" Margin="9" Opacity=".82" RenderTransformOrigin=".5,.5">
+            <Grid.RenderTransform><ScaleTransform/></Grid.RenderTransform>
+            <Border Style="{StaticResource Finder}" CornerRadius="4,0,0,0" BorderThickness="1,1,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"/>
+            <Border Style="{StaticResource Finder}" CornerRadius="0,4,0,0" BorderThickness="0,1,1,0" HorizontalAlignment="Right" VerticalAlignment="Top"/>
+            <Border Style="{StaticResource Finder}" CornerRadius="0,0,0,4" BorderThickness="1,0,0,1" HorizontalAlignment="Left" VerticalAlignment="Bottom"/>
+            <Border Style="{StaticResource Finder}" CornerRadius="0,0,4,0" BorderThickness="0,0,1,1" HorizontalAlignment="Right" VerticalAlignment="Bottom"/>
+        </Grid>
+
+        <Grid x:Name="Readout" ColumnDefinitions="*,1.5*,*" Margin="14,0,14,24">
+            <Rectangle x:Name="LeftRule" Fill="{StaticResource ScaleInk}" Opacity=".75" Height="1" VerticalAlignment="Center"/>
+            <Viewbox x:Name="ValueBox" Grid.Column="1" Margin="5,0" StretchDirection="DownOnly">
+                <TextBlock x:Name="Inches" FontFamily="Segoe UI Variable Display, Segoe UI" Foreground="{StaticResource InkBrush}"
+                           FontWeight="Bold" FontSize="34" CharacterSpacing="-30" TextLineBounds="Tight" RenderTransformOrigin=".5,.5">
+                    <TextBlock.RenderTransform><ScaleTransform/></TextBlock.RenderTransform>
+                </TextBlock>
+            </Viewbox>
+            <Rectangle x:Name="RightRule" Grid.Column="2" Fill="{StaticResource ScaleInk}" Opacity=".75" Height="1" VerticalAlignment="Center"/>
+        </Grid>
+
+        <!-- All graduations share the pointer's pivot (104,311). The band spans the middle half of the scale. -->
+        <Viewbox x:Name="PositionScale" Margin="23,0,23,3" VerticalAlignment="Bottom" RenderTransformOrigin=".5,1">
+            <Viewbox.RenderTransform><TranslateTransform/></Viewbox.RenderTransform>
+            <Canvas Width="208" Height="40">
+                <Path Stroke="{StaticResource ScaleInk}" StrokeThickness=".75"
+                      Data="M11.295,25.683 A300,300 0 0 1 196.705,25.683"/>
+                <Path Stroke="{StaticResource ScaleInk}" StrokeThickness="3" StrokeDashArray=".3,1.7595" StrokeDashOffset=".15"
+                      Data="M12.84,30.44 A295,295 0 0 1 195.16,30.44"/>
+                <Path Stroke="{StaticResource GraphiteBrush}" StrokeThickness="1"
+                      Data="M12.22,28.54 l2.16,6.66 M42.25,20.49 l1.46,6.85 M72.96,15.63 l.73,6.96 M104,14 v7 M135.04,15.63 l-.73,6.96 M165.75,20.49 l-1.46,6.85 M195.78,28.54 l-2.16,6.66"/>
+                <Path Stroke="{StaticResource BrickBrush}" StrokeThickness="2.2" Data="M57.07,14.69 A300,300 0 0 1 88.3,11.41"/>
+                <Path Stroke="{StaticResource AmberBrush}" StrokeThickness="2.2" Data="M88.3,11.41 A300,300 0 0 1 119.7,11.41"/>
+                <Path Stroke="{StaticResource SageBrush}" StrokeThickness="2.2" Data="M119.7,11.41 A300,300 0 0 1 150.93,14.69"/>
+                <Canvas>
+                    <Canvas.RenderTransform><RotateTransform x:Name="Bearing" CenterX="104" CenterY="311"/></Canvas.RenderTransform>
+                    <Image x:Name="Marker" Canvas.Left="94" Canvas.Top="1" Width="20" Height="20" RenderTransformOrigin=".5,.5">
+                        <Image.RenderTransform><ScaleTransform/></Image.RenderTransform>
+                    </Image>
+                </Canvas>
+            </Canvas>
+        </Viewbox>
+    </Grid>
+</UserControl>

@@ -78,13 +78,22 @@ internal static class Program
                 return 0;
             case "apply":
                 if (!command.Has("windowed"))
-                    throw new ArgumentException("请先在游戏中选择普通窗口模式，再加 --windowed。");
+                    throw new ArgumentException("请先在游戏中选择普通窗口或无边框窗口，再加 --windowed。");
                 var target = command.Display();
                 var plan = LayoutCalculator.Calculate(target.Bounds, command.Layout());
+                string[] modes = ["position-only", "direct-unlock", "thumbnail-only"];
+                if (modes.Count(command.Has) > 1)
+                    throw new ArgumentException("--position-only、--direct-unlock、--thumbnail-only 只能选择一项。");
+                if (command.Has("clip") && (command.Has("position-only") || command.Has("thumbnail-only")))
+                    throw new ArgumentException("--clip 不能和 --position-only 或 --thumbnail-only 同时使用。");
+                var scaling = command.Has("position-only") ? WindowScaling.PositionOnly
+                    : command.Has("thumbnail-only") ? WindowScaling.ThumbnailOnly
+                    : command.Has("direct-unlock") ? WindowScaling.DirectUnlock : WindowScaling.Auto;
                 return await SessionCoordinator.ApplyAsync(
                     () => WindowController.Capture(command.Handle(), command.Integer("pid"), command.Has("started") ? command.Long("started") : null),
-                    target, plan, command.Has("blackout") || command.Has("shrink") || command.Has("clip"),
-                    command.Has("shrink"), command.Has("clip"), notify);
+                    target, plan, command.Has("blackout") || command.Has("shrink") || command.Has("clip") ||
+                        scaling is WindowScaling.DirectUnlock or WindowScaling.ThumbnailOnly,
+                    command.Has("shrink"), command.Has("clip"), scaling, notify);
             case "restore":
                 return await SessionCoordinator.RequestRestoreAsync();
             case "recover":
@@ -140,11 +149,14 @@ internal static class Program
           --panel-inches N        面板对角线校准，默认 31.5
           --target-inches N       diagonal 的目标对角线，默认 24
           --started TICKS         apply 可选：核对 windows 输出的进程启动标记
-          --blackout              仅在目标游戏处于前台时显示外围黑色
-          --shrink                精简关灯会话，只允许恢复并退出
-          --clip                  游戏处于前台时将鼠标限制在客户区
+          --blackout              仅在游戏前台显示黑边，铺满屏幕的窗口使用 DWM 等比缩小画面
+          --shrink                精简关灯会话，托盘仅保留恢复并退出
+          --clip                  游戏处于前台时将鼠标限制在客户区，DWM 缩放时不可用
+          --position-only         仅移动窗口，实际客户区尺寸与目标不符时停止。可配合 --blackout 使用
+          --thumbnail-only        仅缩放同屏原画面，窗口条件变化时停止
+          --direct-unlock         直接调整窗口，游戏菜单中按 {BlackoutSession.UnlockShortcut} 切换鼠标解锁，切出游戏自动停止
 
-        先将游戏设为普通窗口模式，再明确选择 HWND 和 PID。
+        请选择普通窗口或无边框窗口，并明确选择 HWND 和 PID。
         默认 apply 仅调整布局。关灯时可用 {BlackoutSession.RestoreShortcut} 恢复原窗口并结束会话。
         HDR、VRR、游戏实际渲染尺寸及兼容性由你亲自确认。
         """;

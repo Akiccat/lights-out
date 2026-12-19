@@ -8,7 +8,9 @@ namespace LightsOut.Core;
 public sealed record SessionView(string State, bool Ready, bool Paused, bool Shrink, PixelRect Requested, PixelRect? Actual,
     string? RestoreShortcut = null);
 public sealed record ControlReply(bool Success, string Message, SessionView? View = null);
-public sealed record SessionReport(Guid Id, string Reason, OperationResult Recovery);
+public sealed record PreviousProjection(WindowIdentity Window, PixelRect Source, PixelRect Target,
+    string DisplayId, bool Maximized, bool Topmost);
+public sealed record SessionReport(Guid Id, string Reason, OperationResult Recovery, PreviousProjection? Projection = null);
 
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public static class SessionConnection

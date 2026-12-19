@@ -227,13 +227,15 @@ public sealed partial class MainWindow
             Height = layout.Preset == Preset.Custom ? layout.Height!.Value : profile.Height, Clip = Clip.IsChecked == true };
     }
 
-    private void PersistProfile(SizeProfile profile, string? gameProcess)
+    private void PersistProfile(SizeProfile profile, string? gameProcess, string? launchPath = null)
     {
         var profiles = new List<SizeProfile>(preferences.Profiles);
         int index = profiles.FindIndex(p => p.Id == profile.Id);
         if (index < 0) profiles.Add(profile); else profiles[index] = profile;
         SaveList(preferences with { Profiles = profiles, SelectedId = profile.Id,
-            DeviceId = Monitor?.DeviceId, GameProcess = gameProcess ?? preferences.GameProcess });
+            DeviceId = Monitor?.DeviceId, GameProcess = gameProcess ?? preferences.GameProcess,
+            LaunchPath = launchPath ?? preferences.LaunchPath, Scaling = Scaling,
+            PreferBorderless = PreferBorderless.IsChecked == true });
     }
 
     private void SaveList(ProfileSettings next)
@@ -257,7 +259,6 @@ public sealed partial class MainWindow
         var name = new TextBox { Header = "预设名称（可选）", Text = copy ? "" : profile.Name, MaxLength = 80,
             PlaceholderText = "留空时按尺寸显示" };
         var dialog = ProfileDialog(copy ? "另存为新预设" : "保存当前预设", "保存", name);
-        string? notice = null;
         busy = true; RenderActions();
         try
         {
@@ -265,12 +266,10 @@ public sealed partial class MainWindow
             {
                 profile = profile with { Id = copy ? Guid.NewGuid().ToString("N") : profile.Id, Name = name.Text.Trim() };
                 PersistProfile(profile, Game?.Identity.ProcessName);
-                notice = $"已保存「{profile.Label}」";
             }
         }
-        catch (Exception ex) { notice = ex.Message; }
+        catch (Exception ex) { ShowScaleError(ex.Message); }
         finally { busy = false; RenderActions(); }
-        if (notice != null) Status.Text = notice;
     }
 
     private async void DeleteProfile_Click(object sender, RoutedEventArgs args)
@@ -278,7 +277,6 @@ public sealed partial class MainWindow
         if (busy || active != null || pending.HasValue || preferences.Profiles.Count < 2) return;
         var profile = SelectedProfile;
         var dialog = ProfileDialog("删除尺寸预设", "删除", $"删除「{profile.Label}」？");
-        string? notice = null;
         busy = true; RenderActions();
         try
         {
@@ -287,11 +285,9 @@ public sealed partial class MainWindow
                 var remaining = preferences.Profiles.Where(p => p.Id != profile.Id).ToList();
                 var next = remaining.FirstOrDefault(p => p.Category == profile.Category) ?? remaining[0];
                 SaveList(preferences with { Profiles = remaining, SelectedId = next.Id });
-                notice = "已删除预设";
             }
         }
-        catch (Exception ex) { notice = ex.Message; }
+        catch (Exception ex) { ShowScaleError(ex.Message); }
         finally { busy = false; RenderActions(); }
-        if (notice != null) Status.Text = notice;
     }
 }

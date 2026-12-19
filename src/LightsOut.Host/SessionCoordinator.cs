@@ -9,7 +9,7 @@ namespace LightsOut.Host;
 internal static class SessionCoordinator
 {
     internal static async Task<int> ApplyAsync(Func<WindowSnapshot> capture, DisplayInfo display, LayoutPlan layout,
-        bool blackout, bool shrink, bool clip, Action<OperationResult>? notify)
+        bool blackout, bool shrink, bool clip, WindowScaling scaling, Action<OperationResult>? notify)
     {
         using var lease = SessionStore.Lock("host.lock");
         using (SessionStore.Lock("guardian.lock")) { }
@@ -20,9 +20,20 @@ internal static class SessionCoordinator
             throw new InvalidOperationException($"存在待处理恢复记录，请先运行 recover --session {pending[0]:N}。");
         // Capture only after taking the session lease: another session may have just restored.
         var original = capture();
+        var (useThumbnail, scalingError) = WindowController.PlanScaling(original.ClientArea, display.Bounds,
+            layout.ClientArea, DesktopCatalog.Displays(), scaling);
+        if (scalingError != null) throw new InvalidOperationException(scalingError);
+        if (useThumbnail && !blackout)
+            throw new InvalidOperationException("铺满屏幕的游戏需使用 --blackout 缩放画面，不能直接调整窗口。");
+        if (useThumbnail && clip)
+            throw new InvalidOperationException("原画面缩放需要完整的鼠标输入范围，请关闭鼠标限制或移除 --clip。");
+        // 已匹配尺寸的普通窗口只平移，避免外框补偿过程中短暂改变客户区。
+        var positionOnly = useThumbnail || scaling == WindowScaling.PositionOnly ||
+            (original.Placement.ShowCommand != 3 &&
+             original.ClientArea.Width == layout.ClientArea.Width && original.ClientArea.Height == layout.ClientArea.Height);
         using var host = Process.GetCurrentProcess();
         var session = new SessionRecord(1, Guid.NewGuid(), host.Id, host.StartTime.ToUniversalTime().Ticks,
-            DateTimeOffset.UtcNow, original, display, layout);
+            DateTimeOffset.UtcNow, original, display, layout, useThumbnail, positionOnly);
         JsonFiles.Write(SessionStore.RecordPath(session.Id), session);
         var active = new ActiveSession(session.Id, host.Id, session.HostStartUtcTicks, SessionStore.ControlPipe(session.Id), layout.ClientArea, shrink);
         JsonFiles.Write(SessionStore.ActivePath, active);
@@ -74,7 +85,7 @@ internal static class SessionCoordinator
             if (blackout)
             {
                 overlay = new BlackoutSession(session, shrink, clip, SessionStore.ResultPath(session.Id, "cursor"),
-                    reason => { ending = reason; stop.TrySetResult(); });
+                    reason => { ending = reason; stop.TrySetResult(); }, scaling == WindowScaling.DirectUnlock);
                 await overlay.Ready.WaitAsync(TimeSpan.FromSeconds(8));
             }
             if (stop.Task.IsCompleted) throw new InvalidOperationException("会话启动已取消。");
@@ -159,7 +170,15 @@ internal static class SessionCoordinator
                 catch (Exception ex) { recovery = new OperationResult(false, ex.Message); }
             }
             recovery ??= new OperationResult(false, "恢复组件仍在处理。请稍后通过 status 查看恢复记录。");
-            try { JsonFiles.Write(SessionConnection.ReportPath, new SessionReport(session.Id, ending ?? "关灯会话结束", recovery)); }
+            // 仅记住成功使用过的画面缩放。游戏按目标尺寸运行时，设置界面会直接沿用窗口。
+            var previous = applied && scaling == WindowScaling.ThumbnailOnly && recovery.Success && !recovery.TargetGone
+                ? new PreviousProjection(original.Identity, original.ClientArea, layout.ClientArea, display.DeviceId,
+                    original.Placement.ShowCommand == 3, original.IsTopmost)
+                : null;
+            try
+            {
+                JsonFiles.Write(SessionConnection.ReportPath, new SessionReport(session.Id, ending ?? "关灯会话结束", recovery, previous));
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Console.Error.WriteLine(ex.Message); }
             recovered.TrySetResult(recovery);
             Console.WriteLine(recovery.Message);

@@ -14,8 +14,11 @@ public static class SettingsLauncher
     {
         var executable = Path.Combine(AppContext.BaseDirectory, "LightsOut.App.exe");
         if (!File.Exists(executable))
-            executable = Path.Combine(ProductPaths.Root, "src", "LightsOut.App", "bin", "x64", "Release",
+        {
+            var platform = new DirectoryInfo(AppContext.BaseDirectory).Parent?.Parent?.Parent?.Name == "x64" ? "x64" : "";
+            executable = Path.Combine(ProductPaths.Root, "src", "LightsOut.App", "bin", platform, "Release",
                 "net10.0-windows10.0.26100.0", "win-x64", "LightsOut.App.exe");
+        }
         if (!File.Exists(executable)) return;
         try
         {

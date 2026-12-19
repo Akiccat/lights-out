@@ -7,18 +7,21 @@ namespace LightsOut.Windows;
 public sealed partial class BlackoutSession : IDisposable
 {
     public const string RestoreShortcut = "Ctrl+F10";
-    private const uint ModControl = 0x0002, ModNoRepeat = 0x4000, VkF10 = 0x79;
+    public const string UnlockShortcut = "Ctrl+F9";
+    private const uint ModControl = 0x0002, ModNoRepeat = 0x4000, VkF9 = 0x78, VkF10 = 0x79;
     private const uint Refresh = 0x8001, ChangePause = 0x8002, Shutdown = 0x8003;
-    private const nuint RetryTimer = 1;
+    private const nuint RetryTimer = 1, UnlockTimer = 2, StackTimer = 3;
     private readonly SessionRecord record;
     private readonly bool shrink;
     private readonly bool limitCursor;
+    private readonly bool directUnlock;
     private readonly string cursorFile;
     private readonly Action<string> stop;
     private readonly OverlayNative.WindowProc procedure;
     private readonly OverlayNative.WinEventProc events;
     private readonly List<nint> hooks = [];
-    private readonly IPeripheralSurface surface = new BlackoutSurface();
+    private readonly IPeripheralSurface surface;
+    private readonly SurfaceMotion motion;
     private readonly TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource activation = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread thread;
@@ -27,7 +30,7 @@ public sealed partial class BlackoutSession : IDisposable
     private volatile bool disposeRequested;
     private bool locked, suspended, activated, stopping, retryPending;
     private int refreshQueued;
-    private bool displayVerified;
+    private bool displayVerified, seenForeground;
     private nint taskbarShowHook;
     private uint shellPid;
     private bool managingTaskbar, taskbarChanged;
@@ -37,11 +40,18 @@ public sealed partial class BlackoutSession : IDisposable
     public bool Paused => paused;
     public Task Ready => ready.Task;
 
-    public BlackoutSession(SessionRecord record, bool shrink, bool limitCursor, string cursorFile, Action<string> stop)
+    public BlackoutSession(SessionRecord record, bool shrink, bool limitCursor, string cursorFile, Action<string> stop,
+        bool directUnlock = false)
     {
+        if (directUnlock && record.UseThumbnail)
+            throw new ArgumentException("菜单解锁仅适用于直接调整窗口大小。");
         this.record = record;
         this.shrink = shrink;
-        this.limitCursor = limitCursor;
+        this.directUnlock = directUnlock;
+        this.limitCursor = limitCursor && !record.UseThumbnail;
+        var game = (nint)record.Original.Identity.Handle;
+        surface = record.UseThumbnail ? new ThumbnailSurface(game) : new BlackoutSurface(game);
+        motion = new SurfaceMotion(record);
         this.cursorFile = cursorFile;
         this.stop = stop;
         procedure = HandleMessage;
@@ -78,6 +88,9 @@ public sealed partial class BlackoutSession : IDisposable
             DesktopCatalog.Check(receiver != 0, "创建会话窗口");
             if (!OverlayNative.RegisterHotKey(receiver, 1, ModControl | ModNoRepeat, VkF10))
                 throw new InvalidOperationException($"恢复快捷键 {RestoreShortcut} 被占用，请释放后再应用。");
+            // 在调整窗口前报告按键冲突。正式注册仅持续到游戏失去焦点。
+            SetUnlockShortcut(true);
+            SetUnlockShortcut(false);
             if (!shrink && !OverlayNative.RegisterHotKey(receiver, 2, 0x4007, 0x7a))
                 throw new InvalidOperationException("暂停键 Ctrl+Alt+Shift+F11 被占用，请释放快捷键后再应用。");
             DesktopCatalog.Check(OverlayNative.WTSRegisterSessionNotification(receiver, 0), "订阅锁屏事件");
@@ -88,6 +101,9 @@ public sealed partial class BlackoutSession : IDisposable
             Hook(0x800b, 0x800b, pid); // location change
             InstallTray();
             BindTaskbarEvents();
+            // 此时设置界面通常还在前台。先在隐藏窗口上检查 DWM，失败时能直接把错误交还给设置界面。
+            if (surface is ThumbnailSurface thumbnail)
+                thumbnail.Prepare(record.Display.Bounds, record.Layout.ClientArea);
             ready.TrySetResult();
             if (disposeRequested) return;
             int result;
@@ -133,6 +149,13 @@ public sealed partial class BlackoutSession : IDisposable
     private void HandleEvent(nint hook, uint evt, nint window, int obj, int child, uint tid, uint time)
     {
         if (stopping || disposeRequested || !activated) return;
+        // 即使快速切出又切回导致两次前台变化合并，也不能自动续开菜单解锁。
+        if (evt == 3)
+        {
+            if (window != (nint)record.Original.Identity.Handle) SetUnlockShortcut(false);
+            // 开始菜单收起动画和游戏激活可能晚于前台事件；合并快速切换后再校正一次层级。
+            OverlayNative.SetTimer(receiver, StackTimer, 220, 0);
+        }
         if (hook == taskbarShowHook)
         {
             if (evt != 0x8002 || obj != 0 || child != 0 || !TaskbarVisibility.IsTaskbar(window)) return;
@@ -177,7 +200,11 @@ public sealed partial class BlackoutSession : IDisposable
                 case Refresh: Interlocked.Exchange(ref refreshQueued, 0); Reconcile(); break;
                 case ChangePause: if (activated && !shrink) { paused = !paused; Reconcile(); } break;
                 case 0x312: // WM_HOTKEY
-                    if (wp == 1) End("已使用紧急恢复键"); else if (wp == 2 && !shrink) Post(ChangePause);
+                    if (wp == 1 && seenForeground && displayVerified && !paused && !locked && !suspended)
+                        motion.Play(reverse: true);
+                    if (wp == 1) End("已使用紧急恢复键");
+                    else if (wp == 2 && !shrink) Post(ChangePause);
+                    else if (wp == 3 && unlockShortcutRegistered && activated) ToggleMenuUnlock();
                     break;
                 case 0x219: // WM_DEVICECHANGE may replace the monitor without changing its bounds.
                     displayVerified = false;
@@ -197,6 +224,13 @@ public sealed partial class BlackoutSession : IDisposable
                     retryPending = false;
                     Reconcile(finalCheck: true);
                     break;
+                case 0x113 when wp == UnlockTimer:
+                    RefreshMenuUnlock();
+                    break;
+                case 0x113 when wp == StackTimer:
+                    OverlayNative.KillTimer(w, StackTimer);
+                    Reconcile();
+                    break;
                 default: return OverlayNative.DefWindowProc(w, msg, wp, lp);
             }
         }
@@ -210,15 +244,32 @@ public sealed partial class BlackoutSession : IDisposable
         var hwnd = (nint)record.Original.Identity.Handle;
         if (!DesktopCatalog.Matches(record.Original.Identity) || NativeMethods.GetProp(hwnd, record.WindowTag) != 1)
         { End("原游戏窗口已关闭或重建"); return; }
-        if (paused || locked || suspended || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd)
-            || OverlayNative.GetForegroundWindow() != hwnd)
+        var foreground = OverlayNative.GetForegroundWindow() == hwnd;
+        if (paused || locked || suspended || !NativeMethods.IsWindowVisible(hwnd)
+            || (!foreground && (!seenForeground ||
+                (NativeMethods.DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0))))
         {
             Hide();
             state = paused ? "已手动暂停" : "等待游戏回到前台";
             return;
         }
-        if (DesktopCatalog.ClientArea(hwnd) != record.Layout.ClientArea)
+        // 部分游戏切出会最小化或暂时保留置顶标志。此时只留最底层黑底，不挡住其他应用。
+        if (NativeMethods.IsIconic(hwnd) || (!foreground && BlackoutSurface.Topmost(hwnd)))
         {
+            ReleaseForeground();
+            if (seenForeground) surface.ShowBackground(record.Display.Bounds);
+            state = "已切出游戏 · 保留黑底";
+            return;
+        }
+        var expected = WindowController.ExpectedClientArea(record);
+        if (DesktopCatalog.ClientArea(hwnd) != expected)
+        {
+            if (!foreground)
+            {
+                ReleaseForeground();
+                surface.ShowBackground(record.Display.Bounds);
+                return;
+            }
             Hide();
             if (finalCheck) { End("游戏更改了客户区，已停止关灯"); return; }
             if (!retryPending)
@@ -234,7 +285,17 @@ public sealed partial class BlackoutSession : IDisposable
             { End("目标显示器已变化"); return; }
             displayVerified = true;
         }
-        surface.Show(record.Display.Bounds, record.Layout.ClientArea);
+        if (!foreground)
+        {
+            ReleaseForeground();
+            surface.Show(record.Display.Bounds, record.Layout.ClientArea, false);
+            state = "已切出游戏 · 保留黑边";
+            return;
+        }
+        surface.Show(record.Display.Bounds, record.Layout.ClientArea, true);
+        if (!seenForeground) motion.Play(reverse: false);
+        else motion.Restack();
+        seenForeground = true;
         if (!managingTaskbar || taskbarChanged)
         {
             managingTaskbar = true;
@@ -242,13 +303,20 @@ public sealed partial class BlackoutSession : IDisposable
             TaskbarVisibility.HideOnGameMonitor(record, shellPid);
         }
         ApplyInput();
-        state = "关灯中";
+        state = record.UseThumbnail ? "关灯中 · 原画面缩放" : menuUnlocked ? "关灯中 · 鼠标解锁中" : "关灯中";
     }
 
     private void Hide()
     {
         displayVerified = false;
         surface.Hide();
+        ReleaseForeground();
+    }
+
+    private void ReleaseForeground()
+    {
+        motion.CancelEntrance();
+        SetUnlockShortcut(false);
         try
         {
             if (managingTaskbar)

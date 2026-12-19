@@ -16,9 +16,11 @@ public sealed record WindowSnapshot(WindowIdentity Identity, uint Style, uint Ex
     PixelRect WindowArea, PixelRect ClientArea, PlacementSnapshot Placement,
     bool IsTopmost);
 
+public enum WindowScaling { Auto, PositionOnly, DirectUnlock, ThumbnailOnly }
+
 public sealed record SessionRecord(int SchemaVersion, Guid Id, int HostProcessId,
     long HostStartUtcTicks, DateTimeOffset CreatedAt, WindowSnapshot Original,
-    DisplayInfo Display, LayoutPlan Layout)
+    DisplayInfo Display, LayoutPlan Layout, bool UseThumbnail = false, bool PositionOnly = false)
 {
     public string WindowTag => $"LightsOut.Session.{Id:N}";
 }

@@ -729,3 +729,29 @@ Host 与 `LightsOut.Windows` 的 `shrink` 逻辑没有改动：命令行 `apply`
 - 应用成功后立刻显示黑边：`MainWindow.Apply_Click` 在设置界面关闭前调用新增的 `WindowController.BringToForeground(game)`，把游戏切回前台；`BlackoutSession` 收到前台事件立即 Reconcile 显示黑边，不必再点一下游戏画面。
 
 打包为 `LightsOut-0.4.90-win-x64`（组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+## 0.5.0 · 缩放方式、按尺寸启动与界面改版（2026-12-19）
+
+攒批发布的大版本，汇总 0.4.90 之后的全部改动（电视端组件仍为 `1.23 / versionCode 24`，本次未改电视端）。
+
+### 缩放方式
+
+- 新增「缩放方式」选择：**只缩放画面**（`--thumbnail-only`）：保持游戏原窗口不动，用 DWM 缩略图把画面等比投到目标区域；`--position-only` 只移动不缩放。画面缩放记录会写入会话报告，设置界面下次可沿用上次选定方式。
+- 新增 **按尺寸启动**：记录游戏可执行文件路径，按目标尺寸以窗口化/无边框参数启动（自动适配 Unity `-screen-*`、Unreal `-windowed -ResX/-ResY`、通用 `-windowed/-borderless -width -height`）；游戏已在运行时询问是否重启接管，不强制结束进程；支持「优先使用无边框窗口」。
+- 直接调整窗口保留；新增 `Ctrl+F9` **解除菜单鼠标限制**（`--direct-unlock`）：会话内按需释放被游戏重新钉在旧中心的 `ClipCursor`，仅前台菜单解锁期间复查，切出游戏自动停止。适用于直接调整窗口后菜单光标被锁住的情况。
+- `--clip` 与 `--position-only` / `--thumbnail-only` 互斥；三个新模式一次只能选一个。置顶全屏窗口仍会被拦截，提示先退出独占全屏或取消置顶。
+
+### 会话与覆盖层
+
+- `BlackoutSurface`：游戏切出/最小化时只保留最底层黑底，不遮挡其他应用；重新回到前台恢复置顶黑边。
+- `ThumbnailSurface`：修正 `DwmUpdateThumbnailProperties` 结构按 1 字节对齐（`BYTE` 后接两个 32 位 `BOOL`），避免读写错位。
+- `SurfaceMotion`：关灯进场/离场增加四周灯带扫光动画，仅合成四条窄边，不复制游戏帧。
+- `CursorLease`：菜单解锁与自有鼠标限制协调，退出/暂停时只恢复自己的限制。
+
+### 界面与工具
+
+- 主窗口与显示器页改版：新增 `PreviewScene`（预览场景、可用鼠标或九宫格拖动画面）、星轨与过渡动画、数字滚动、分节动画、`SpectrumBrush` 加载占位；重绘应用图标与 `LogoStar.png`。
+- 显示器工具：无线调试 6 位配对码连接、连接中断自动重连、保活状态显示、组件检测/部署、电视端 4K 界面切换，Wallpaper Engine 运行时提示可先暂停壁纸。
+- 新增/完善尺寸预设与显示器预设的保存、编辑、删除与确认弹窗样式。
+
+打包为 `LightsOut-0.5.0-win-x64`。

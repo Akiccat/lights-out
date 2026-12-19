@@ -32,7 +32,7 @@
     <MonitorJava Include="..\LightsOut.Monitor\*.java;..\LightsOut.Android\*.java"/>
     <PanelToolJava Include="..\LightsOut.PanelTool\*.java;..\LightsOut.Android\*.java"/>
     <None Include="..\..\assets\Eclipse.png" Link="Assets\Eclipse.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
-    <None Include="..\..\assets\CrtChassis.png;..\..\assets\CrtPhosphor.png" Link="Assets\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
+    <None Include="..\..\assets\LogoStar.png" Link="Assets\LogoStar.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\assets\LightsOut.ico" Link="Assets\LightsOut.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\artifacts\monitor\LightsOut.Monitor.apk" Link="Assets\LightsOut.Monitor.apk" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
     <None Include="..\..\artifacts\monitor\PanelTool.jar" Link="Assets\PanelTool.jar" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest"/>
@@ -57,7 +57,7 @@
   </Target>
   <Target Name="PublishWinUIResources" AfterTargets="ComputeFilesToPublish">
     <ItemGroup>
-      <_WinUIPublishAsset Include="$(TargetDir)$(ProjectPriFileName);$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)MonitorPanel.xbf" />
+      <_WinUIPublishAsset Include="$(TargetDir)$(ProjectPriFileName);$(TargetDir)App.xbf;$(TargetDir)MainWindow.xbf;$(TargetDir)MonitorPanel.xbf;$(TargetDir)PreviewScene.xbf" />
       <ResolvedFileToPublish Include="@(_WinUIPublishAsset)"
                              RelativePath="%(_WinUIPublishAsset.Filename)%(_WinUIPublishAsset.Extension)" CopyToPublishDirectory="PreserveNewest" />
     </ItemGroup>

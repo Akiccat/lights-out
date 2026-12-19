@@ -17,7 +17,7 @@ internal sealed class CommandLine
             var key = args[i];
             if (!key.StartsWith("--", StringComparison.Ordinal)) throw new ArgumentException($"无法识别参数：{key}");
             key = key[2..];
-            var value = key is "json" or "windowed" or "blackout" or "shrink" or "clip" ? "true"
+            var value = key is "json" or "windowed" or "blackout" or "shrink" or "clip" or "direct-unlock" or "position-only" or "thumbnail-only" ? "true"
                 : ++i < args.Length && !args[i].StartsWith("--", StringComparison.Ordinal) ? args[i]
                 : throw new ArgumentException($"--{key} 缺少参数值。");
             if (!values.TryAdd(key, value)) throw new ArgumentException($"重复参数：--{key}");
@@ -28,7 +28,7 @@ internal sealed class CommandLine
             "help" or "--help" or "-h" or "restore" or "status" => [],
             "displays" or "windows" => ["json"],
             "plan" => layout,
-            "apply" => [.. layout, "hwnd", "pid", "started", "windowed", "blackout", "shrink", "clip"],
+            "apply" => [.. layout, "hwnd", "pid", "started", "windowed", "blackout", "shrink", "clip", "direct-unlock", "position-only", "thumbnail-only"],
             "recover" => ["session"],
             _ => throw new ArgumentException($"未知命令：{Command}。运行 help 查看帮助。")
         };

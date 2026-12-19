@@ -12,6 +12,7 @@ internal enum MonitorSection { Connection, Picture, Light, Games, Sources, Remot
 
 public sealed partial class MonitorPanel : UserControl, IDisposable
 {
+    private readonly global::Windows.UI.ViewManagement.UISettings systemUi = new();
     private readonly MonitorAdb adb = new();
     private readonly CancellationTokenSource lifetime = new();
     private string? wirelessModel;
@@ -47,7 +48,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private ComboBox? pictureModeBox;
     private int? pictureModeShown;
     private bool? hdrShown;
-    private bool modeSyncBusy;
+    private Task<bool>? modeCheck;
+    private CancellationTokenSource? modeCancellation;
+    private bool panelVisible, pagePending;
+    private CancellationTokenSource? pageRead;
     private TaskCompletionSource? renderWait;
     private Func<Task>? queuedBody;
 
@@ -72,7 +76,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
         Address.TextChanged += (_, _) => UpdateConnectionForm();
         ShowDevice();
-        PageScroll.SizeChanged += (_, _) => ArrangeSectionCards();
+        ConfigurePageLayout();
         Loaded += FirstLoad;
     }
 
@@ -81,7 +85,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Loaded -= FirstLoad;
         ready = true;
         SyncModePoll();
-        await WorkAsync(RenderAsync);
+        await RequestPageAsync();
     }
 
     private void ShowDevice()
@@ -96,11 +100,12 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         SavePreset.Visibility = Connected ? Visibility.Visible : Visibility.Collapsed;
         DeviceTitle.Text = Connected ? wirelessModel ?? "显示器" : "未连接显示器";
         DeviceDetail.Text = Connected ? $"已连接 · {adb.Device}" : "";
-        DeviceDetail.Visibility = Connected || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
+        DeviceLine.Visibility = Connected || WaitingToReconnect ? Visibility.Visible : Visibility.Collapsed;
+        LinkLight.Fill = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources[Connected ? "ConnectionBrush" : "AmberBrush"];
         if (WaitingToReconnect)
         {
             DeviceTitle.Text = "无线连接已中断";
-            DeviceDetail.Text = $"正在等待 {monitoredAddress} 恢复 ADB";
+            DeviceDetail.Text = monitoredAddress ?? "";
         }
         UpdateConnectionForm();
     }
@@ -117,9 +122,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         WaitingPanel.Visibility = waiting ? Visibility.Visible : Visibility.Collapsed;
         KeepConnectionRow.Visibility = needsAdb ? Visibility.Collapsed : Visibility.Visible;
 
-        if (Connected) ConnectedLine.Text = $"{wirelessModel ?? "显示器"}\n{adb.Device}";
-        if (waiting)
-            WaitingText.Text = $"正在等待 {monitoredAddress} 恢复 ADB。保持电视供电和网络，恢复后会自动重新连接。";
+        if (waiting) WaitingText.Text = "正在尝试重新连接。请让显示器保持通电并连接网络。";
         if (!idle) return;
 
         RecentPanel.Visibility = recentAddress is { Length: > 0 } && !scanning ? Visibility.Visible : Visibility.Collapsed;
@@ -162,11 +165,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         FoundCaption.Text = found.Length == 1 ? "找到 1 台设备" : $"找到 {found.Length} 台设备";
         foreach (var device in found)
         {
-            var text = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            var text = new StackPanel { Spacing = 3, VerticalAlignment = VerticalAlignment.Center };
             text.Children.Add(new TextBlock { Text = device.Name, FontSize = 14,
-                TextTrimming = TextTrimming.CharacterEllipsis });
-            text.Children.Add(new TextBlock { Text = device.Endpoint, FontSize = 11,
-                Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 89, 84, 69)) });
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = device.Endpoint,
+                Style = (Style)Application.Current.Resources["TelemetryTextStyle"] });
             var connect = new Button { Content = "连接", MinWidth = 76, VerticalAlignment = VerticalAlignment.Center };
             connect.Click += async (_, _) => await WorkAsync(() => ConnectAsync(device.Endpoint));
             var grid = new Grid { ColumnSpacing = 10 };
@@ -177,10 +180,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             grid.Children.Add(connect);
             FoundList.Children.Add(new Border
             {
-                Child = grid, Padding = new Thickness(12, 8, 10, 8), CornerRadius = new CornerRadius(9),
-                BorderThickness = new Thickness(1),
-                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 255, 252, 241)),
-                BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 228, 219, 198))
+                Child = grid, Style = (Style)PageRoot.Resources["DeviceRowStyle"]
             });
         }
     }
@@ -197,7 +197,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         bool open = ManualPanel.Visibility != Visibility.Visible;
         ManualPanel.Visibility = open ? Visibility.Visible : Visibility.Collapsed;
-        ManualToggle.Content = open ? "收起手动输入" : "找不到？手动输入地址";
+        ManualToggle.Content = open ? "收起手动输入" : "手动输入地址";
         if (open) Address.Focus(FocusState.Programmatic);
     }
 
@@ -233,7 +233,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         ResetFound();
         ShowDevice();
         if (adb.Device is { } address) MonitorIdentity.Save(new MonitorIdentity(adb.Serial ?? "", address, wirelessModel ?? ""));
-        await RenderAsync();
+        await RequestPageAsync();
     }
 
     private async void Disconnect_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
@@ -264,26 +264,31 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         Notice.Text = "配对成功。把电视无线调试页面上显示的连接地址填到上面，然后点「连接」。";
     });
 
-    private async Task WorkAsync(Func<Task> action)
+    private async Task WorkAsync(Func<Task> action, bool pageOnly = false)
     {
         if (working || lifetime.IsCancellationRequested) return;
         var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         activeWork = completion;
-        ReadProgress.Visibility = Visibility.Visible;
-        ReadProgress.IsActive = true;
-        enableNavigation(false);
-        PageScroll.IsEnabled = SavePreset.IsEnabled = false;
+        ReadProgress.Visibility = pageOnly ? Visibility.Collapsed : Visibility.Visible;
+        ReadProgress.IsActive = !pageOnly;
+        if (!pageOnly) enableNavigation(false);
+        PageInputs.IsEnabled = SavePreset.IsEnabled = false;
         try
         {
+            if (modeCheck is { IsCompleted: false } poll)
+            {
+                if (modeCancellation != null) await modeCancellation.CancelAsync();
+                await poll;
+            }
             if (connectionCheck is { IsCompleted: false } pending)
             {
-                checkCancellation?.Cancel();
+                if (checkCancellation != null) await checkCancellation.CancelAsync();
                 await pending;
             }
             if (connectionChanged)
             {
                 connectionChanged = false;
-                await RenderAsync();
+                if (!pageOnly) await RenderAsync();
             }
             Token.ThrowIfCancellationRequested();
             await action();
@@ -299,20 +304,98 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             {
                 ReadProgress.IsActive = false;
                 ReadProgress.Visibility = Visibility.Collapsed;
-                enableNavigation(true);
-                PageScroll.IsEnabled = true;
+                if (!pagePending) ClearPlaceholders();
+                if (!pageOnly) enableNavigation(true);
+                PageInputs.IsEnabled = true;
                 SavePreset.IsEnabled = Connected;
+                // A successful connection can request its first page while the command is still finishing.
+                if (!pageOnly && pagePending) await WorkAsync(LoadPendingPagesAsync, pageOnly: true);
             }
         }
     }
 
     internal Task ShowSectionAsync(MonitorSection section)
     {
-        if (section == CurrentSection || (!Connected && section != MonitorSection.Connection)) return Task.CompletedTask;
+        if (disposed || Token.IsCancellationRequested || (!Connected && section != MonitorSection.Connection))
+            return Task.CompletedTask;
+        if (panelVisible && section == CurrentSection) return Task.CompletedTask;
+        panelVisible = true;
         CurrentSection = section;
         SyncModePoll();
         PageScroll.ChangeView(null, 0, null, true);
-        return ready ? WorkAsync(RenderAsync) : Task.CompletedTask;
+        return RequestPageAsync();
+    }
+
+    internal void HideSection()
+    {
+        panelVisible = pagePending = false;
+        ClearPlaceholders();
+        SyncModePoll();
+        if (pageRead != null) _ = pageRead.CancelAsync();
+        if (modeCancellation != null) _ = modeCancellation.CancelAsync();
+    }
+
+    // Switch the visible section immediately. ADB is shared with writes and
+    // connection checks, so the previous read must unwind before the next one starts.
+    private Task RequestPageAsync()
+    {
+        if (!ready || !panelVisible || Token.IsCancellationRequested) return Task.CompletedTask;
+        PreparePage();
+        pagePending = true;
+        if (pageRead != null) _ = pageRead.CancelAsync();
+        return working ? Task.CompletedTask : WorkAsync(LoadPendingPagesAsync, pageOnly: true);
+    }
+
+    private async Task LoadPendingPagesAsync()
+    {
+        while (pagePending && !Token.IsCancellationRequested)
+        {
+            pagePending = false;
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            pageRead = read;
+            try
+            {
+                // Let WinUI paint the selection before starting I/O. Rapid clicks
+                // replace this request, even if they return to the same section.
+                if (Connected && CurrentSection != MonitorSection.Remote)
+                    await Task.Delay(65, read.Token);
+                read.Token.ThrowIfCancellationRequested();
+                await RenderAsync();
+            }
+            catch (Exception) when (read.IsCancellationRequested) { }
+            finally { pageRead = null; }
+        }
+    }
+
+    // Only read functions run on the worker. Their callers build controls on the
+    // UI thread. A late value or error belongs to the old page and must not escape.
+    private Task<T> ReadForPageAsync<T>(Func<T> read) =>
+        ReadForPageAsync(_ => Task.FromResult(read()));
+
+    private async Task<T> ReadForPageAsync<T>(Func<CancellationToken, Task<T>> read)
+    {
+        // Shared helpers also participate in writes. Keep those reads with the
+        // command that owns them, outside the navigation cancellation scope.
+        if (renderWait == null) return await read(Token);
+        var token = pageRead?.Token ?? Token;
+        try
+        {
+            var result = await Task.Run(() => read(token), token);
+            token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (Exception ex) when (token.IsCancellationRequested && ex is not OperationCanceledException)
+        {
+            throw new OperationCanceledException(null, ex, token);
+        }
+    }
+
+    private async Task YieldToNavigationAsync()
+    {
+        if (pageRead == null) return;
+        var token = pageRead.Token;
+        await Task.Yield();
+        token.ThrowIfCancellationRequested();
     }
 
     // Called within an active operation (for example after saving a preset).
@@ -331,106 +414,129 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     /// </summary>
     private void SyncModePoll()
     {
-        bool wanted = ready && !disposed && Connected && CurrentSection == MonitorSection.Picture;
+        bool wanted = ready && panelVisible && !disposed && Connected && CurrentSection == MonitorSection.Picture;
         if (wanted == modeSync.IsEnabled) return;
         if (wanted) modeSync.Start();
         else modeSync.Stop();
     }
 
-    private void ArrangeSectionCards()
+    private async void Refresh_Click(object sender, RoutedEventArgs e)
     {
-        bool connection = CurrentSection == MonitorSection.Connection;
-        bool companion = connection && Connected;
-        SectionCard.Visibility = !connection || companion ? Visibility.Visible : Visibility.Collapsed;
-        bool sideBySide = companion && PageScroll.ActualWidth >= 760;
-        ComponentColumn.Width = sideBySide ? new GridLength(0.85, GridUnitType.Star) : new GridLength(0);
-        SectionCards.ColumnSpacing = sideBySide ? 12 : 0;
-        SectionCards.RowSpacing = companion && !sideBySide ? 12 : 0;
-        Grid.SetColumn(SectionCard, sideBySide ? 1 : 0);
-        Grid.SetRow(SectionCard, companion && !sideBySide ? 1 : 0);
+        if (working) return;
+        adb.InvalidateCapabilities();
+        await RequestPageAsync();
     }
 
-    private async void Refresh_Click(object sender, RoutedEventArgs e) => await WorkAsync(async () =>
+    private async Task<bool> ModeChangedAsync(CancellationToken token)
     {
-        adb.InvalidateCapabilities();
-        await RenderAsync();
-    });
-
-    /// <summary>
-    /// 画面模式可能被遥控器改动，D-pad 那条路不会通知电脑端，所以显示页开着时每 5 秒读一次
-    /// picture_mode。固件给每个档位（含预制场景）各存一套背光、对比度、色彩参数，档位一变
-    /// 这一页的数值就全失效了，必须整页重读，不能只挪下拉的选中项。
-    /// </summary>
-    private async void ModeSync_Tick(object? sender, object e)
-    {
-        // 一次 adb 读最多 18 秒，比 5 秒的间隔长，所以上一轮没跑完下一轮就会进来；
-        // 渲染本身已经串行化，这里再挡一层，避免把一次变化读两遍、白跑两次整页重绘。
-        if (disposed || modeSyncBusy || !Connected || working || CurrentSection != MonitorSection.Picture || pictureModeBox is null) return;
-        modeSyncBusy = true;
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
         try
         {
-            // HDR 开关一变，模式列表和 HDR 区块都要跟着换，整页重绘最省事。
-            var hdr = WindowsHdrState.TryRead();
-            if (hdr != hdrShown) { hdrShown = hdr; await RenderAsync(); return; }
-            var text = (await adb.ShellAsync(["settings", "get", "global", "picture_mode"], cancellation.Token)).Trim();
-            if (!int.TryParse(text, System.Globalization.NumberStyles.Integer,
-                    System.Globalization.CultureInfo.InvariantCulture, out var mode)) return;
-            // 读的那几秒里用户可能已经切页、断开或开始了别的操作，这几种都不该再触发整页重绘。
-            if (disposed || working || !Connected || CurrentSection != MonitorSection.Picture) return;
-            if (pictureModeShown == mode) return;
-            await RenderAsync();
+            var hdr = await Task.Run(WindowsHdrState.TryRead, token);
+            if (hdr != hdrShown) return true;
+            var text = await Task.Run(() => adb.ShellAsync(["settings", "get", "global", "picture_mode"], token), token);
+            return int.TryParse(text.Trim(), System.Globalization.NumberStyles.Integer,
+                System.Globalization.CultureInfo.InvariantCulture, out var mode) && pictureModeShown != mode;
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException) { }
-        finally { modeSyncBusy = false; }
+        catch (Exception ex) when (token.IsCancellationRequested || ex is IOException or TimeoutException
+            or OperationCanceledException or System.ComponentModel.Win32Exception or InvalidOperationException)
+        { return false; }
+    }
+
+    private async void ModeSync_Tick(object? sender, object e)
+    {
+        if (disposed || !panelVisible || modeCheck != null || working || connectionCheck != null ||
+            !Connected || CurrentSection != MonitorSection.Picture || pictureModeBox is null) return;
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var box = pictureModeBox;
+        modeCancellation = cancellation;
+        bool changed;
+        try
+        {
+            modeCheck = ModeChangedAsync(cancellation.Token);
+            changed = await modeCheck;
+        }
+        finally
+        {
+            modeCheck = null;
+            modeCancellation = null;
+        }
+        if (changed && !cancellation.IsCancellationRequested && !working && panelVisible && Connected && box == pictureModeBox)
+            await RequestPageAsync();
     }
 
     private void ControlRow(string title, FrameworkElement control)
     {
-        var row = new Grid { ColumnSpacing = 16, RowSpacing = 3 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(136) });
+        if (sectionHost == null) RevealThrough(title);
+        Add(CreateRow(title, control, control is TextBlock, control is ComboBox or NumberBox));
+    }
+
+    private static Border CreateRow(string title, FrameworkElement control, bool reading = false, bool picker = false)
+    {
+        var label = Label(title);
+        label.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["MutedBrush"];
+        var row = new Grid { ColumnSpacing = 16, RowSpacing = 4, MinHeight = 30 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
         row.ColumnDefinitions.Add(new ColumnDefinition());
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        var label = Label(title);
         row.Children.Add(label);
         Grid.SetColumn(control, 1);
         row.Children.Add(control);
         row.SizeChanged += (_, e) =>
         {
-            bool stacked = e.NewSize.Width < 425;
+            bool stacked = e.NewSize.Width < (reading ? 340 : 480);
+            row.ColumnDefinitions[0].Width = new GridLength(stacked ? 0 : e.NewSize.Width < 560 ? 126 : 176);
+            row.ColumnSpacing = stacked ? 0 : 16;
+            row.RowSpacing = stacked ? 6 : 0;
+            Grid.SetColumnSpan(label, stacked ? 2 : 1);
             Grid.SetColumn(control, stacked ? 0 : 1);
             Grid.SetRow(control, stacked ? 1 : 0);
             Grid.SetColumnSpan(control, stacked ? 2 : 1);
+            if (reading)
+            {
+                control.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+                if (control is TextBlock value) value.TextAlignment = stacked ? TextAlignment.Left : TextAlignment.Right;
+            }
+            else if (picker)
+            {
+                control.Width = stacked ? double.NaN : Math.Min(328, e.NewSize.Width - 200);
+                control.HorizontalAlignment = stacked ? HorizontalAlignment.Stretch : HorizontalAlignment.Right;
+            }
         };
-        Add(new Border { Child = row, Padding = new Thickness(0, 6, 0, 7),
-            BorderThickness = new Thickness(0, 0, 0, 1), BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                global::Windows.UI.Color.FromArgb(255, 228, 219, 198)) });
+        return new Border { Child = row, Padding = new Thickness(0, 3, 0, 8),
+            BorderThickness = new Thickness(0, 0, 0, 1),
+            BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["HairlineBrush"] };
     }
 
     private static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center,
         TextWrapping = TextWrapping.Wrap };
-    private void Heading(string text) => Add(new TextBlock { Text = text, FontSize = 16, Margin = new Thickness(0,5,0,0) });
+    private void Heading(string text)
+    {
+        RevealThrough(text);
+        Add(CreateHeading(text, ToolsList.Children.Count == 0));
+    }
+
+    private static TextBlock CreateHeading(string text, bool first) => new() { Text = text,
+        Style = (Style)Application.Current.Resources["SectionTitleTextStyle"], Margin = new Thickness(0, first ? 0 : 14, 0, 2) };
 
     /// <summary>Adds to the open section, or to the page when no section is open.</summary>
     private void Add(FrameworkElement element) => (sectionHost ?? ToolsList).Children.Add(element);
 
     private StackPanel SectionContent(string title, bool expanded)
     {
+        RevealThrough(title);
         var content = new StackPanel { Spacing = 4 };
         var body = new Border
         {
             Child = content,
-            BorderThickness = new Thickness(2, 0, 0, 0),
-            BorderBrush = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 228, 219, 198)),
-            Padding = new Thickness(12, 3, 0, 6),
-            Margin = new Thickness(7, 0, 0, 0),
+            Padding = new Thickness(2, 4, 2, 6),
             Visibility = expanded ? Visibility.Visible : Visibility.Collapsed
         };
         var chevron = new FontIcon
         {
             Glyph = expanded ? "\uE70E" : "\uE70D",
-            FontSize = 11,
+            FontSize = 12,
+            Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["BrickBrush"],
             VerticalAlignment = VerticalAlignment.Center
         };
         var headerGrid = new Grid { ColumnSpacing = 8 };
@@ -438,7 +544,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.Children.Add(new TextBlock
         {
-            Text = title, FontSize = 14, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+            Text = title, Style = (Style)Application.Current.Resources["SectionTitleTextStyle"],
             VerticalAlignment = VerticalAlignment.Center
         });
         Grid.SetColumn(chevron, 1);
@@ -446,10 +552,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         var header = new Button
         {
             Content = headerGrid,
-            Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 245, 237, 216)),
+            Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SectionBrush"],
             BorderThickness = new Thickness(0),
-            CornerRadius = new CornerRadius(8),
-            Padding = new Thickness(12, 7, 12, 7),
+            Padding = new Thickness(16, 9, 16, 9),
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
@@ -500,29 +605,64 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         history.Enqueue($"{DateTime.Now:HH:mm:ss}  {operation}");
     }
 
-    private void Buttons(IEnumerable<(string Label, Func<Task> Action)> entries, int columns = 3)
+    private Grid ButtonGrid(IEnumerable<(string Label, Func<Task> Action)> entries, int columns, bool compact = false)
     {
-        var grid = new Grid { ColumnSpacing = 5, RowSpacing = 5 };
-        for (int i = 0; i < columns; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
-        int index = 0;
+        var grid = new Grid { ColumnSpacing = 10, RowSpacing = 10 };
         foreach (var item in entries)
         {
-            if (index % columns == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            var b = ActionButton(item.Label, item.Action);
-            Grid.SetColumn(b, index % columns); Grid.SetRow(b, index / columns);
-            grid.Children.Add(b); index++;
+            var button = ActionButton(item.Label, item.Action);
+            button.MinHeight = 42;
+            button.Padding = new Thickness(10, 6, 10, 6);
+            if (compact)
+                button.Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SurfaceSoftBrush"];
+            else
+                button.Content = new TextBlock { Text = item.Label, TextWrapping = TextWrapping.Wrap, TextAlignment = TextAlignment.Center };
+            grid.Children.Add(button);
         }
-        if (index > 0) Add(grid);
+        ArrangeButtons(grid, columns, compact);
+        return grid;
+    }
+
+    private static void ArrangeButtons(Grid grid, int columns, bool compact = false)
+    {
+        void Arrange(int count)
+        {
+            if (grid.ColumnDefinitions.Count == count) return;
+            grid.ColumnDefinitions.Clear();
+            grid.RowDefinitions.Clear();
+            for (int i = 0; i < count; i++) grid.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int i = 0; i < grid.Children.Count; i++)
+            {
+                if (i % count == 0) grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumn((FrameworkElement)grid.Children[i], i % count);
+                Grid.SetRow((FrameworkElement)grid.Children[i], i / count);
+            }
+        }
+        Arrange(columns);
+        if (!compact) grid.SizeChanged += (_, e) =>
+            Arrange(e.NewSize.Width >= columns * 118 ? columns : columns == 4 ? 2 : 1);
+    }
+
+    private void Buttons(IEnumerable<(string Label, Func<Task> Action)> entries, int columns = 3) =>
+        Add(ButtonGrid(entries, columns));
+
+    private static Grid SliderLayout(FrameworkElement track, FrameworkElement value)
+    {
+        var editor = new Grid { ColumnSpacing = 9, MinHeight = 34 };
+        editor.ColumnDefinitions.Add(new ColumnDefinition());
+        editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
+        editor.Children.Add(track);
+        Grid.SetColumn(value, 1);
+        editor.Children.Add(value);
+        return editor;
     }
 
     private void Range(string title, int min, int max, int current, Func<int, Task> apply, int step = 1)
     {
-        var valueLabel = Label(current.ToString());
-        valueLabel.HorizontalAlignment = HorizontalAlignment.Right;
         var slider = new Slider { Minimum = min, Maximum = max, Value = current, StepFrequency = step,
             VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(slider, title);
-        slider.ValueChanged += (_, e) => valueLabel.Text = $"{e.NewValue:0}";
+        var valueLabel = NumberMotion.Readout(slider, systemUi);
         int committed = current;
         async Task CommitAsync()
         {
@@ -543,25 +683,11 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown)
                 await CommitAsync();
         }), true);
-        var editor = new Grid { ColumnSpacing = 9 };
-        editor.ColumnDefinitions.Add(new ColumnDefinition());
-        editor.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(46) });
-        editor.Children.Add(slider);
-        Grid.SetColumn(valueLabel, 1);
-        editor.Children.Add(valueLabel);
-        ControlRow(title, editor);
+        ControlRow(title, SliderLayout(slider, valueLabel));
     }
 
-    /// <summary>
-    /// 渲染必须串行。一页渲染的开头会清空 ToolsList，中间又要 await 十几次（读设置、读 HDR、读屏上菜单）
-    /// 才把控件加回去；两个渲染叠在一起，就会各自清空、各自追加，同一页出现两份一模一样的元素，
-    /// sectionHost 这个「当前分组」字段也会被两边来回改写。0.4.80 之前没有这层保护，
-    /// 画面模式的 5 秒轮询是 async void 且绕过 WorkAsync，两次 tick 重叠就会触发。
-    ///
-    /// 做法：正在渲染时后来的请求只记下要跑什么，由当前这一轮跑完后补一次；
-    /// 调用方 await 的是同一个 Task，所以「等它画完」的语义不变，后来者覆盖先来者。
-    /// 渲染流程内部不会调用 RenderAsync（按钮回调都是渲染结束后才触发），所以不会自锁。
-    /// </summary>
+    // 页面、遥控菜单和组件详情共享 ToolsList 和 sectionHost，始终串行绘制。
+    // 导航在进入这个队列前合并。写操作的回读仍等待整个渲染队列结束。
     private Task RenderAsync() => EnqueueRenderAsync(RenderPageAsync);
 
     private Task EnqueueRenderAsync(Func<Task> body)
@@ -597,23 +723,33 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
     }
 
-    private async Task RenderPageAsync()
+    private void PreparePage()
     {
-        if (Token.IsCancellationRequested) return;
         ToolsList.Children.Clear();
         pictureModeBox = null;
         pictureModeShown = null;
-        var page = CurrentSection;
-        bool connection = page == MonitorSection.Connection;
+        bool connection = CurrentSection == MonitorSection.Connection;
         Network.Visibility = connection ? Visibility.Visible : Visibility.Collapsed;
-        SectionTitle.Text = connection ? "电视端组件" : Sections.First(item => item.Section == page).Title;
-        Notice.Text = "正在读取…";
-        RefreshPage.Content = connection ? "检测组件" : "刷新";
-        ArrangeSectionCards();
-        if (connection)
+        PageTitle.Text = Sections.First(item => item.Section == CurrentSection).Title;
+        SavePreset.Style = CurrentSection is MonitorSection.Picture or MonitorSection.Games or MonitorSection.Sources
+            ? PrimaryAction : (Style)Application.Current.Resources["PanelButtonStyle"];
+        RefreshPage.Visibility = connection ? Visibility.Collapsed : Visibility.Visible;
+        CompanionHeader.Visibility = connection && Connected ? Visibility.Visible : Visibility.Collapsed;
+        SectionCard.Visibility = !connection || Connected ? Visibility.Visible : Visibility.Collapsed;
+        bool loading = Connected && CurrentSection != MonitorSection.Remote;
+        Notice.Text = connection ? "" : loading ? $"正在读取{PageTitle.Text}…" : $"已连接 · {wirelessModel}";
+        ShowPlaceholders();
+    }
+
+    private async Task RenderPageAsync()
+    {
+        if (Token.IsCancellationRequested) return;
+        if (pageRead == null) PreparePage();
+        var page = CurrentSection;
+        if (page == MonitorSection.Connection)
         {
             if (Connected) await RenderCompanionPageAsync();
-            else Notice.Text = WaitingToReconnect ? "正在重连上次的显示器。" : "";
+            else Notice.Text = "";
             return;
         }
         if (page == MonitorSection.Presets)
@@ -623,20 +759,20 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
         if (!Connected) return;
 
-        Notice.Text = $"已连接 · {wirelessModel}";
+        string loadingNotice = Notice.Text;
         if (page == MonitorSection.Light)
         {
             await LightAsync();
         }
         else if (page is MonitorSection.Picture or MonitorSection.Games)
         {
-            if (page == MonitorSection.Picture) hdrShown = WindowsHdrState.TryRead();
             var fields = page == MonitorSection.Picture ? PictureSettings.Picture : PictureSettings.Game;
             Dictionary<string,int> values;
-            try { values = await PictureSettings.ReadAsync(adb, fields, Token); }
+            try { values = await ReadForPageAsync(ct => PictureSettings.ReadAsync(adb, fields, ct)); }
             catch (IOException ex) { values = []; Notice.Text = ex.Message; }
             if (page == MonitorSection.Picture)
             {
+                hdrShown = await ReadForPageAsync(WindowsHdrState.TryRead);
                 void Controls(params string[] keys)
                 {
                     foreach (var key in keys.Where(values.ContainsKey))
@@ -654,29 +790,27 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
                 InSection("画面与亮度", () =>
                 {
-                    Controls(
-                        "picture_mode", "picture_backlight", "tv_picture_light_sensor",
-                        "picture_brightness", "picture_contrast", "picture_sharpness",
-                        "tv_picture_video_local_dimming");
+                    Controls(BrightnessFields);
                     // 只有 Windows 真在输出 HDR 时才提示；本机 18 号在 SDR 下同样是「标准」，不能拿编号判断。
-                    if (WindowsHdrState.TryRead() == true)
+                    if (hdrShown == true)
                         Add(Label("当前是 HDR 信号：下拉里是 HDR 标准 / HDR 游戏 / HDR 电影（18 / 16 / 17）；"
                             + "关掉 HDR 后会换回标准 / 游戏 / 电影。"));
                 });
 
+                await YieldToNavigationAsync();
                 await InSectionAsync("色彩", async () =>
                 {
-                    Controls("picture_color_temperature", "tv_picture_video_color_space",
-                        "picture_saturation", "picture_hue");
+                    Controls(ColorFields);
                     if (values.TryGetValue("picture_color_temperature", out var temperature) &&
                         temperature == PictureSettings.CustomTemperature)
                     {
-                        var gains = await PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, Token);
+                        var gains = await ReadForPageAsync(ct => PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, ct));
                         foreach (var field in PictureSettings.ColorGain)
                             if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
                     }
                 });
 
+                await YieldToNavigationAsync();
                 await InSectionAsync("运动与响应", async () =>
                 {
                     Controls("picture_dynamic_definition", PictureSettings.Response.Key);
@@ -717,11 +851,12 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 });
 
                 await FirmwareReadingsAsync();
+                ClearPlaceholders();
                 Add(ActionButton("恢复当前模式默认值", ResetPictureAsync));
             }
             else
             {
-                var watched = await adb.ObservedSettingsAsync(Token);
+                var watched = await ReadForPageAsync(adb.ObservedSettingsAsync);
                 foreach (var field in fields)
                 {
                     if (values.TryGetValue(field.Key, out int current)) Setting(field, current);
@@ -732,12 +867,13 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         else if (page == MonitorSection.Sources) await SourcesAsync();
         else if (page == MonitorSection.Remote) Remote();
         else if (page == MonitorSection.Maintenance) await DeviceToolsAsync();
+        if (Notice.Text == loadingNotice) Notice.Text = $"已连接 · {wirelessModel}";
     }
 
     private async Task LightAsync()
     {
         ScreenLight? light;
-        try { light = await MonitorLight.ReadAsync(adb, Token); }
+        try { light = await ReadForPageAsync(ct => MonitorLight.ReadAsync(adb, ct)); }
         catch (Exception ex) when (ex is IOException or TimeoutException)
         {
             ToolsList.Children.Add(Label(ex.Message));
@@ -749,23 +885,10 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             return;
         }
 
-        Heading("灯效");
         Setting(MonitorLight.Mode, light.Mode);
-        if (light.Mode is 0 or 2)
-        {
-            Heading("亮度");
-            Setting(MonitorLight.Illumination, light.Illumination + 1);
-        }
-        if (light.Mode == 0)
-        {
-            Heading("照明色温");
-            Setting(MonitorLight.Temperature, light.Temperature);
-        }
-        if (light.Mode == 2)
-        {
-            Heading("纯色颜色");
-            Setting(MonitorLight.ColorValue, light.Color);
-        }
+        if (light.Mode is 0 or 2) Setting(MonitorLight.Illumination, light.Illumination + 1);
+        if (light.Mode == 0) Setting(MonitorLight.Temperature, light.Temperature);
+        if (light.Mode == 2) Setting(MonitorLight.ColorValue, light.Color);
         ToolsList.Children.Add(Label(light.Mode switch
         {
             1 => "屏幕同色跟随画面取色，只需选择灯效模式。",
@@ -795,7 +918,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         try
         {
             var path = await DeviceFileAsync("freesync-memory");
-            freeSyncMemory = File.Exists(path) ? JsonFiles.Read<FreeSyncMemory>(path) : new FreeSyncMemory();
+            freeSyncMemory = await ReadForPageAsync(() =>
+                File.Exists(path) ? JsonFiles.Read<FreeSyncMemory>(path) : new FreeSyncMemory());
         }
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or UnauthorizedAccessException)
         {
@@ -833,7 +957,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         // Tone mapping only exists inside an HDR picture mode; showing it in SDR invites
         // changing a value that has no visible effect until the panel switches on its own.
         HdrReading? reading = null;
-        try { reading = await MonitorHdr.ReadAsync(adb, Token); }
+        try { reading = await ReadForPageAsync(ct => MonitorHdr.ReadAsync(adb, ct)); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { /* No confirmed HDR state, so no section. */ }
         if (reading is { InScene: true })
         {
@@ -900,12 +1024,12 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     // 和 MonitorHdr.InSceneAsync 同一套三级判断：Windows 说 HDR 就是 HDR；说 SDR 时只有
     // 当前档位属于 HDR 专属场景才按 HDR 摆（电视接了主机的情况）；读不到才用宽集合兜底。
-    private static (int Value, string Label)[] ModeChoices(int? current)
+    private (int Value, string Label)[] ModeChoices(int? current)
     {
         // 编号不区分 SDR/HDR（18 在两种信号下都是「标准」），所以只信 Windows 的实际输出；
         // 读不到时才用只在 HDR 下出现的档位兜底。
         int? shown = current is int raw ? ParentMode(raw) : null;
-        bool hdr = WindowsHdrState.TryRead() switch
+        bool hdr = hdrShown switch
         {
             true => true,
             false => false,
@@ -1009,18 +1133,21 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     private Task ShowMenuAsync() => EnqueueRenderAsync(async () =>
     {
         ToolsList.Children.Clear();
-        Remote();
+        var handset = Remote();
         Notice.Text = "正在读取屏上选项…";
         var nodes = await DisplayMenu.ReadAsync(adb, Token);
         if (nodes.Count == 0) { Notice.Text = "固件没有公开当前菜单的文字。请看显示器，用方向键和确定键操作。"; return; }
-        Heading("屏上选项");
-        Buttons(nodes.Select(node => (node.Selected ? "✓ " + node.Label : node.Label,
+        var menu = new StackPanel { Spacing = 14 };
+        menu.Children.Add(new TextBlock { Text = "屏上选项", Style = (Style)Application.Current.Resources["SectionTitleTextStyle"] });
+        menu.Children.Add(ButtonGrid(nodes.Select(node => (node.Selected ? "✓ " + node.Label : node.Label,
             (Func<Task>)(async () =>
             {
                 await DisplayMenu.SelectAsync(adb, node, Token);
                 await Task.Delay(300, Token);
                 await ShowMenuAsync();
-            }))), 2);
+            }))), 2));
+        ToolsList.Children.Remove(handset);
+        ToolsList.Children.Add(SplitViewRow(handset, menu, 304));
         Notice.Text = "已读取当前菜单。";
     });
 
@@ -1028,15 +1155,6 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     {
         await adb.ShellAsync(["input", "keyevent", "KEYCODE_" + key], Token);
         Notice.Text = "已发送遥控按键。";
-    }
-
-    private void Remote()
-    {
-        Buttons([("菜单", () => KeyAsync("MENU")), ("↑", () => KeyAsync("DPAD_UP")), ("返回", () => KeyAsync("BACK")),
-            ("←", () => KeyAsync("DPAD_LEFT")), ("确定", () => KeyAsync("DPAD_CENTER")), ("→", () => KeyAsync("DPAD_RIGHT")),
-            ("主页", () => KeyAsync("HOME")), ("↓", () => KeyAsync("DPAD_DOWN")), ("电源", () => KeyAsync("POWER")),
-            ("音量 −", () => KeyAsync("VOLUME_DOWN")), ("静音", () => KeyAsync("VOLUME_MUTE")), ("音量 +", () => KeyAsync("VOLUME_UP"))]);
-        Buttons([("读取屏上选项", ShowMenuAsync), ("返回工具分类", RenderAsync)], 2);
     }
 
     private async Task DisconnectAdbAsync()
@@ -1062,13 +1180,15 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     internal async Task ShutdownAsync()
     {
         if (disposed) return;
+        ClearPlaceholders();
         StopConnectionMonitoring();
         lifetime.Cancel();
         try { openDialog?.Hide(); }
         catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException) { }
         try
         {
-            var draining = Task.WhenAll(activeWork?.Task ?? Task.CompletedTask, connectionCheck ?? Task.CompletedTask);
+            var draining = Task.WhenAll(activeWork?.Task ?? Task.CompletedTask, connectionCheck ?? Task.CompletedTask,
+                modeCheck ?? Task.CompletedTask);
             try { await draining.WaitAsync(TimeSpan.FromSeconds(2)); }
             catch (TimeoutException) { /* Release the local ADB job below even if the operation is stuck. */ }
             catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
@@ -1080,6 +1200,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
     public void Dispose()
     {
         if (disposed) return;
+        ClearPlaceholders();
         disposed = true;
         StopConnectionMonitoring();
         connectionTimer.Tick -= ConnectionTimer_Tick;

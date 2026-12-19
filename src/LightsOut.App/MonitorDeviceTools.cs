@@ -18,8 +18,8 @@ public sealed partial class MonitorPanel
         if (!Connected) throw new IOException("请先连接显示器。");
         if (deviceKey == null)
         {
-            var serial = await adb.ShellAsync(["getprop", "ro.serialno"], Token);
-            var model = await adb.ShellAsync(["getprop", "ro.product.model"], Token);
+            var serial = await ReadForPageAsync(ct => adb.ShellAsync(["getprop", "ro.serialno"], ct));
+            var model = await ReadForPageAsync(ct => adb.ShellAsync(["getprop", "ro.product.model"], ct));
             var id = string.IsNullOrWhiteSpace(serial) || serial.Equals("unknown", StringComparison.OrdinalIgnoreCase) ? adb.Device : serial;
             deviceKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{model}\n{id}")));
             MonitorIdentity.PruneDeviceFolders(deviceKey);
@@ -29,7 +29,7 @@ public sealed partial class MonitorPanel
 
     private async Task SourcesAsync()
     {
-        var source = await adb.ShellAsync(["settings", "get", "global", "mitv.tvplayer.hdmi.last.source"], Token);
+        var source = await ReadForPageAsync(ct => adb.ShellAsync(["settings", "get", "global", "mitv.tvplayer.hdmi.last.source"], ct));
         Heading(int.TryParse(source, out var input) && Sources.Any(s => s.Id == input)
             ? "信号源 · " + Sources.First(s => s.Id == input).Label : "信号源");
         Buttons(Sources.Select(s => (s.Label, (Func<Task>)(async () =>
@@ -41,9 +41,9 @@ public sealed partial class MonitorPanel
             await RenderAsync();
             var reported = await adb.ShellAsync(["settings","get","global","mitv.tvplayer.hdmi.last.source"], Token);
             Notice.Text = reported == s.Id.ToString() ? $"显示器报告当前输入为 {s.Label}。" : $"已请求切换至 {s.Label}，显示器尚未确认。";
-        }))), 2);
+        }))), 4);
         await SoundOutputAsync();
-        Heading("声音");
+        Heading("音量");
         Buttons([("音量 −", () => KeyAsync("VOLUME_DOWN")), ("静音", () => KeyAsync("VOLUME_MUTE")), ("音量 +", () => KeyAsync("VOLUME_UP"))]);
         if (await ReadVolumeAsync() is { } volume)
             Range("媒体音量", volume.Min, volume.Max, volume.Value, async v =>
@@ -57,7 +57,7 @@ public sealed partial class MonitorPanel
     private async Task SoundOutputAsync()
     {
         SoundOutput? output;
-        try { output = await MonitorSound.ReadAsync(adb, Token); }
+        try { output = await ReadForPageAsync(ct => MonitorSound.ReadAsync(adb, ct)); }
         catch (Exception ex) when (ex is IOException or TimeoutException)
         {
             Heading("声音输出");
@@ -83,13 +83,13 @@ public sealed partial class MonitorPanel
         var details = new List<string>();
         if (output.HdmiSystemAudio) details.Add("HDMI 系统音频已开");
         if (!output.Spdif) details.Add("未检测到光纤输出");
-        if (details.Count > 0) ToolsList.Children.Add(Label(string.Join("　", details)));
+        if (details.Count > 0) ToolsList.Children.Add(Hint(string.Join("　", details)));
     }
 
     private async Task<(int Min, int Value, int Max)?> ReadVolumeAsync()
     {
         string output;
-        try { output = await adb.ShellAsync(["cmd","media_session","volume","--stream","3","--get"], Token); }
+        try { output = await ReadForPageAsync(ct => adb.ShellAsync(["cmd","media_session","volume","--stream","3","--get"], ct)); }
         catch (IOException) { return null; }
         var range = Regex.Match(output, @"(?i)volume is (\d+) in range \[(\d+)\.\.(\d+)\]");
         if (range.Success && int.TryParse(range.Groups[1].Value, out var level) &&
@@ -185,15 +185,15 @@ public sealed partial class MonitorPanel
         return end < 0 ? text[start..] : text[start..end];
     }
 
-    private void ConfirmButton(string label, string explanation, Func<Task> action)
+    private Button ConfirmButton(string label, string explanation, Func<Task> action)
     {
-        var button = new Button { Content = label };
+        var button = new Button { Content = label, HorizontalAlignment = HorizontalAlignment.Stretch };
         var flyout = new Flyout();
         var content = new StackPanel { MaxWidth = 280, Spacing = 8 };
         content.Children.Add(Label(explanation));
         content.Children.Add(ActionButton("确认" + label, async () => { flyout.Hide(); await action(); }));
         flyout.Content = content; button.Flyout = flyout;
-        ToolsList.Children.Add(button);
+        return button;
     }
 
     private sealed record UiScale(string Size, string Density);
@@ -211,7 +211,7 @@ public sealed partial class MonitorPanel
     {
         async Task<WindowMetric> Read(string key, string pattern)
         {
-            var result = await adb.ShellAsync(["wm", key], Token);
+            var result = await ReadForPageAsync(ct => adb.ShellAsync(["wm", key], ct));
             const RegexOptions options = RegexOptions.Multiline | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
             string? Value(string kind)
             {
@@ -249,13 +249,15 @@ public sealed partial class MonitorPanel
             ControlRow("当前界面尺寸", Label("读取失败，可点「刷新」重试。"));
         }
         var originalPath = await DeviceFileAsync("ui-scale");
+        var systemActions = ActionRow();
+        ToolsList.Children.Add(systemActions);
         if (File.Exists(originalPath))
-            ToolsList.Children.Add(ActionButton("恢复原尺寸", async () =>
+            systemActions.Children.Add(ActionButton("恢复原尺寸", async () =>
             {
                 await WriteScaleAsync(JsonFiles.Read<UiScale>(originalPath));
                 File.Delete(originalPath); await RenderAsync(); Notice.Text = "已恢复进入 4K 前的界面尺寸。";
             }));
-        else ConfirmButton("启用 4K 界面", "将显示器内置 Android 界面设为 3840 × 2160、640 DPI。原尺寸会保存在本机。", async () =>
+        else systemActions.Children.Add(ConfirmButton("启用 4K 界面", "将显示器内置 Android 界面设为 3840 × 2160、640 DPI。原尺寸会保存在本机。", async () =>
         {
             var before = (await ScaleAsync()).Overrides;
             JsonFiles.Write(originalPath, before);
@@ -267,23 +269,23 @@ public sealed partial class MonitorPanel
                 throw;
             }
             await RenderAsync(); Notice.Text = "设备已回读 4K 界面参数。";
-        });
-        ToolsList.Children.Add(ActionButton("打开显示器系统设置", async () =>
+        }));
+        systemActions.Children.Add(ActionButton("打开显示器系统设置", async () =>
         {
             await adb.ShellAsync(["am","start","-a","android.settings.SETTINGS"], Token);
             await Task.Delay(350, Token); await ShowMenuAsync();
         }));
-        try { await AddDeviceMenuAsync("mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
+        try { await AddDeviceMenuAsync(systemActions, "mediatek.factorymenu.ui", "mediatek.tvsetting.factory.intent.action.FactorymenuActivity", "工厂菜单"); }
         catch (Exception ex) when (ex is IOException or TimeoutException) { Notice.Text = ex.Message; }
         Heading("ADB 保活");
-        ToolsList.Children.Add(Label("开启后，显示器重启或停电恢复时会自己把无线 ADB 打开，不需要手动操作。关闭后不会主动恢复，需要手动打开。"));
+        ToolsList.Children.Add(Hint("开启后，显示器重启或恢复供电时会自动打开无线调试。"));
         try
         {
-            var report = await MonitorCompanion.GuardianAsync(adb, false, Token);
+            var report = await ReadForPageAsync(ct => MonitorCompanion.GuardianAsync(adb, false, ct));
             var toggle = new ToggleSwitch
             {
                 IsOn = report.Config.Enabled, OnContent = "已开启", OffContent = "已关闭",
-                VerticalAlignment = VerticalAlignment.Center, MinWidth = 0
+                VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right, MinWidth = 0
             };
             toggle.Toggled += async (_, _) => await WorkAsync(async () =>
             {
@@ -298,18 +300,24 @@ public sealed partial class MonitorPanel
                 SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
                 VerticalAlignment = VerticalAlignment.Center
             };
-            ControlRow("检测间隔（秒）", interval);
-            ToolsList.Children.Add(ActionButton("保存间隔", async () =>
+            var saveInterval = ActionButton("保存间隔", async () =>
             {
                 double value = interval.Value;
                 if (double.IsNaN(value) || value < 30 || value > 3600) throw new IOException("检测间隔需要在 30 到 3600 秒之间。");
                 var updated = await MonitorCompanion.SetGuardianAsync(adb, "interval=" + (int)Math.Round(value), Token);
                 Notice.Text = $"检测间隔已设为 {updated.Interval} 秒，显示器已确认。";
-            }));
-            ToolsList.Children.Add(Label("间隔越短，重启或停电后恢复得越快，唤醒也越频繁；系统调度会让实际间隔比设定值长一些。"));
+            });
+            var intervalRow = new Grid { ColumnSpacing = 10, MaxWidth = 328, HorizontalAlignment = HorizontalAlignment.Right };
+            intervalRow.ColumnDefinitions.Add(new ColumnDefinition());
+            intervalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            intervalRow.Children.Add(interval);
+            Grid.SetColumn(saveInterval, 1);
+            intervalRow.Children.Add(saveInterval);
+            ControlRow("检测间隔（秒）", intervalRow);
+            ToolsList.Children.Add(Hint("间隔越短，恢复越快，唤醒也越频繁。实际间隔可能受系统调度影响。"));
             ControlRow("当前状态", Label(DescribeGuardian(report.Status)));
             ControlRow("开机与自愈", Label(DescribeEvents(report.Status)));
-            var health = await MonitorCompanion.HealthAsync(adb, Token);
+            var health = await ReadForPageAsync(ct => MonitorCompanion.HealthAsync(adb, ct));
             ControlRow("恢复能力", Label(health.Describe()));
             if (!health.Ok)
                 ToolsList.Children.Add(ActionButton("修复保活（授权 / 白名单 / 无障碍）", async () =>
@@ -319,14 +327,14 @@ public sealed partial class MonitorPanel
                     await RenderAsync();
                 }));
             if (report.Passes.Length > 0)
-                ToolsList.Children.Add(Label("最近检查\n" + string.Join("\n", report.Passes.Reverse().Take(3))));
+                ToolsList.Children.Add(Hint("最近检查\n" + string.Join("\n", report.Passes.Reverse().Take(3))));
         }
         catch (Exception ex) when (ex is IOException or TimeoutException or FileNotFoundException)
         {
             ControlRow("当前状态", Label(ex.Message));
             ToolsList.Children.Add(ActionButton("管理电视端组件", () => NavigateAsync(MonitorSection.Connection)));
         }
-        ConfirmButton("立即恢复无线 ADB", "先检查无线 ADB；如果端口未就绪且已联网，会尝试恢复。恢复期间连接可能短暂中断。", async () =>
+        ToolsList.Children.Add(ActionRow(ConfirmButton("立即恢复无线 ADB", "先检查无线 ADB。如果端口未就绪且已联网，会尝试恢复。恢复期间连接可能短暂中断。", async () =>
         {
             var report = await MonitorCompanion.GuardianAsync(adb, true, Token);
             if (report.Status == "busy")
@@ -335,9 +343,9 @@ public sealed partial class MonitorPanel
                 return;
             }
             Notice.Text = "已完成检查 · " + DescribeGuardian(report.Status);
-        });
-        Heading("维护");
-        ToolsList.Children.Add(ActionButton("选择 APK 并安装", async () =>
+        })));
+        Heading("安装与记录");
+        var install = ActionButton("选择 APK 并安装", async () =>
         {
             var picker = new Microsoft.Windows.Storage.Pickers.FileOpenPicker(owner) { CommitButtonText = "安装到显示器" };
             picker.FileTypeFilter.Add(".apk");
@@ -345,24 +353,25 @@ public sealed partial class MonitorPanel
             if (file == null || lifetime.IsCancellationRequested) return;
             await adb.InstallPackageAsync(file.Path, Token);
             Notice.Text = $"显示器已确认安装 {Path.GetFileName(file.Path)}。";
-        }));
-        ToolsList.Children.Add(ActionButton("导出本次操作记录", async () =>
+        });
+        var export = ActionButton("导出本次操作记录", async () =>
         {
             var directory = Directory.CreateDirectory(Path.Combine(ProductPaths.Root, "local", "monitor", "logs")).FullName;
             var path = Path.Combine(directory, $"monitor-{DateTime.Now:yyyyMMdd-HHmmss-fff}.txt");
             await File.WriteAllLinesAsync(path, history.Prepend($"显示器 {adb.Device}"), Token);
             Notice.Text = "记录已保存到 " + path;
-        }));
+        });
+        ToolsList.Children.Add(ActionRow(install, export));
     }
 
-    private async Task AddDeviceMenuAsync(string package, string action, string label)
+    private async Task AddDeviceMenuAsync(StackPanel actions, string package, string action, string label)
     {
         string entry;
-        try { entry = await adb.ShellAsync(["cmd", "package", "resolve-activity", "-a", action, "-p", package], Token); }
+        try { entry = await ReadForPageAsync(ct => adb.ShellAsync(["cmd", "package", "resolve-activity", "-a", action, "-p", package], ct)); }
         catch (IOException) { return; }
         if (!entry.Contains("packageName=" + package, StringComparison.Ordinal) ||
             !entry.Contains("enabled=true exported=true", StringComparison.Ordinal)) return;
-        ToolsList.Children.Add(ActionButton("打开" + label, async () =>
+        actions.Children.Add(ActionButton("打开" + label, async () =>
         {
             var result = await adb.ShellAsync(["am", "start", "-W", "-a", action, "-p", package], Token);
             if (!result.Split('\n', StringSplitOptions.TrimEntries).Contains("Status: ok"))

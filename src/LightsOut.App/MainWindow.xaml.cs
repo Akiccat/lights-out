@@ -25,7 +25,9 @@ public sealed partial class MainWindow : Window
     private DisplayInfo? Monitor => (Displays.SelectedItem as ComboBoxItem)?.Tag as DisplayInfo;
     private WindowInfo? Game => (Games.SelectedItem as ComboBoxItem)?.Tag as WindowInfo;
     private LayoutRequest? request;
-    private string? inputError;
+    private WindowScaling Scaling => LaunchMode ? WindowScaling.PositionOnly :
+        ScalingChoice.SelectedItem == ResizeChoice ? WindowScaling.DirectUnlock : WindowScaling.ThumbnailOnly;
+    private string? scalingError;
     private MonitorPanel? monitorPage;
     private bool monitorConnected;
     private bool closing, cleanupFinished, checkingOnActivation;
@@ -48,7 +50,7 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         Title = $"Lights Out · 关灯 · {App.ReleaseVersion}";
-        HeaderVersion.Text = App.ReleaseVersion;
+        ToolTipService.SetToolTip(UpdateButton, $"当前版本 {App.ReleaseVersion}");
         ConfigureConsole();
         var dpi = DesktopCatalog.WindowDpi(WinRT.Interop.WindowNative.GetWindowHandle(this));
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
@@ -59,7 +61,7 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += async (_, e) =>
         {
             if (cleanupFinished) return;
-            if (busy) { e.Cancel = true; return; }
+            if (busy) { wallpaperPrompt?.TrySetCanceled(); decision?.TrySetCanceled(); gameWait?.Cancel(); e.Cancel = true; return; }
             if (monitorPage == null) return;
             e.Cancel = true;
             await CloseAfterCleanupAsync();
@@ -78,19 +80,24 @@ public sealed partial class MainWindow : Window
         markerCallback = MonitorNav.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => UpdateSidebarMarker());
         SetNavigationLabel(ScaleNav, (string)ScaleNav.Content);
         SetNavigationLabel(MonitorNav, (string)MonitorNav.Content);
-        ConsoleRoot.SizeChanged += (_, e) => WorkspaceNav.OpenPaneLength = e.NewSize.Width < 900 ? 152 : 176;
         // ComboBox 模板会把按下事件标记为已处理，XAML 事件接不到，所以用 AddHandler 强制订阅：
         // 必须在弹窗展开之前把列表刷新好，否则展开后重建 ItemsSource 会让弹窗闪一下甚至收起。
         Games.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(GamesPointerPressed), true);
+        Games.DropDownClosed += (_, _) => gamesScannedAt = 0;
         Displays.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(DisplaysPointerPressed), true);
         WorkspaceNav.SelectedItem = ScaleNav;
-        Body.SizeChanged += (_, e) => Adapt(e.NewSize.Width < 760);
         var loadIssue = LoadSettings();
+        ScalingChoice.SelectedItem = preferences.Scaling switch
+        {
+            WindowScaling.PositionOnly => LaunchChoice,
+            WindowScaling.DirectUnlock => ResizeChoice,
+            _ => PictureChoice
+        };
+        PreferBorderless.IsChecked = preferences.PreferBorderless;
         for (var i = 0; i < positions.Length; i++)
         {
             var button = new ToggleButton { Content = PositionNames[i], Tag = (Alignment)i,
-                HorizontalAlignment = HorizontalAlignment.Stretch, MinWidth = 0, MinHeight = 28,
-                Padding = new Thickness(3, 2, 3, 2), CornerRadius = new CornerRadius(14) };
+                Style = (Style)Application.Current.Resources["PositionKeyStyle"] };
             Grid.SetColumn(button, i % 3); Grid.SetRow(button, i / 3);
             button.Click += (_, _) => { alignment = (Alignment)button.Tag; freePosition = null; Preview(); };
             AlignmentGrid.Children.Add(button);
@@ -98,8 +105,8 @@ public sealed partial class MainWindow : Window
         }
         SelectProfile(preferences.SelectedId);
         initialized = true;
-        try { RefreshChoices(); } catch (Exception ex) { Status.Text = ex.Message; }
-        if (loadIssue != null) Status.Text = loadIssue;
+        try { RefreshChoices(); } catch (Exception ex) { ShowScaleError(ex.Message); }
+        if (loadIssue != null) ShowScaleError(loadIssue);
         var updateFailure = UpdateService.ConsumeLastResult();
         UpdateService.Cleanup();
         if (updateFailure != null) { updatePhase = UpdatePhase.Failed; updateNotice = "上次更新失败：" + updateFailure; }
@@ -150,9 +157,12 @@ public sealed partial class MainWindow : Window
     {
         Grid.SetColumn(PreviewPane, narrow ? 0 : 1); Grid.SetRow(PreviewPane, narrow ? 1 : 0);
         RightCol.Width = narrow ? new GridLength(0) : new GridLength(1.08, GridUnitType.Star);
-        Body.ColumnSpacing = narrow ? 0 : 16;
-        Grid.SetColumn(Actions, narrow ? 0 : 1);
-        Grid.SetRow(Actions, narrow ? 1 : 0);
+        Body.ColumnSpacing = narrow ? 0 : 54;
+        Body.RowSpacing = narrow ? 18 : 0;
+        Inputs.Spacing = narrow ? 18 : 26;
+        TargetPlate.Spacing = narrow ? 14 : 24;
+        PreviewPlate.Spacing = narrow ? 12 : 18;
+        PreviewPane.Margin = narrow ? new Thickness(0) : new Thickness(0, 5, 0, 0);
     }
 
     private void RefreshChoices()
@@ -170,11 +180,14 @@ public sealed partial class MainWindow : Window
     private void DisplaysDropDownOpened(object sender, object e) => ScanDisplays();
 
     /// <summary>
-    /// 点开「游戏窗口」时重新枚举一次：游戏可能刚切到窗口模式、刚启动或已经关掉，手动刷新按钮已移除。
+    /// 每次展开都核对游戏文件或刷新运行窗口。关闭后重置去重时间，快速重开也重新检查。
     /// </summary>
     private void GamesDropDownOpened(object sender, object e) => ScanGames();
 
-    private void GamesPointerPressed(object sender, PointerRoutedEventArgs e) => ScanGames();
+    private void GamesPointerPressed(object sender, PointerRoutedEventArgs e)
+    {
+        if (!Games.IsDropDownOpen) ScanGames();
+    }
 
     private void DisplaysPointerPressed(object sender, PointerRoutedEventArgs e) => ScanDisplays();
 
@@ -185,9 +198,9 @@ public sealed partial class MainWindow : Window
     private void ScanGames()
     {
         var now = Environment.TickCount64;
-        if (now - gamesScannedAt < 400) return;
+        if (gamesScannedAt != 0 && now - gamesScannedAt < 400) return;
         gamesScannedAt = now;
-        try { RefreshGames(); } catch (Exception ex) { Status.Text = ex.Message; }
+        try { RefreshGames(); } catch (Exception ex) { ShowScaleError(ex.Message); }
     }
 
     private void ScanDisplays()
@@ -195,7 +208,14 @@ public sealed partial class MainWindow : Window
         var now = Environment.TickCount64;
         if (now - displaysScannedAt < 400) return;
         displaysScannedAt = now;
-        try { RefreshDisplays(); } catch (Exception ex) { Status.Text = ex.Message; }
+        try
+        {
+            var previous = Monitor;
+            RefreshDisplays();
+            if (Monitor != previous) UpdateDisplayLayout();
+            else Preview();
+        }
+        catch (Exception ex) { ShowScaleError(ex.Message); }
     }
 
     private void RefreshDisplays()
@@ -212,21 +232,45 @@ public sealed partial class MainWindow : Window
         finally { editing = false; }
     }
 
-    private void RefreshGames()
+    private void ScalingChanged(SelectorBar sender, SelectorBarSelectionChangedEventArgs args)
     {
-        var gameId = Game?.Identity;
+        if (!initialized || editing) return;
+        try { RefreshGames(); Preview(); }
+        catch (Exception ex) { ShowScaleError(ex.Message); }
+    }
+
+    private void RefreshGames(bool selectProgram = false)
+    {
+        var previous = Game;
+        var previousFile = SelectedGamePath;
         editing = true;
         try
         {
-            var games = DesktopCatalog.Windows().Where(g => !g.IsMinimized && g.Identity.ProcessName != "LightsOut.Host")
-                .OrderByDescending(g => g.Identity.ProcessName == preferences.GameProcess)
-                .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId}){(g.IsFullscreen ? "  · 全屏/无边框全屏，需先切「窗口化」模式" : "")}" }).ToArray();
-            Games.ItemsSource = games;
-            Games.SelectedItem = games.FirstOrDefault(g => ((WindowInfo)g.Tag).Identity == gameId);
+            if (LaunchMode)
+                RefreshLaunchGames(selectProgram ? null : previousFile);
+            else
+            {
+                var games = DesktopCatalog.Windows().Where(g => !g.IsMinimized && g.Identity.ProcessName != "LightsOut.Host")
+                    .OrderByDescending(g => g.Identity.ProcessName == preferences.GameProcess)
+                    .Select(g => new ComboBoxItem { Tag = g, Content = $"{g.Title}  ·  {g.Identity.ProcessName} ({g.Identity.ProcessId}){(g.IsFullscreen ? "  · 置顶全屏" : "")}" }).ToList();
+                var selected = games.FirstOrDefault(g => ((WindowInfo)g.Tag).Identity == previous?.Identity);
+                if (previousFile != null)
+                {
+                    var name = Path.GetFileNameWithoutExtension(previousFile);
+                    var matches = games.Where(item => item.Tag is WindowInfo w &&
+                        name.Equals(w.Identity.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                        previousFile.Equals(WindowedGame.PreviewPath(w), StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+                    if (matches.Length == 1) selected = matches[0];
+                }
+                Games.ItemsSource = games;
+                Games.SelectedItem = selected;
+            }
         }
-        finally { editing = false; }
-        // 之前选中的窗口可能已经关掉，列表重建时 SelectionChanged 被 editing 挡住，这里补一次状态刷新。
-        if (Game?.Identity != gameId) Preview();
+        finally
+        {
+            editing = false;
+            if (LaunchMode || Game != previous) Preview();
+        }
     }
 
     private void SetPanelDiagonal()
@@ -241,6 +285,12 @@ public sealed partial class MainWindow : Window
         EndPreviewDrag();
         UpdateAlignmentButtons();
         request = null;
+        scalingError = null;
+        ChooseGame.Visibility = LaunchMode ? Visibility.Visible : Visibility.Collapsed;
+        PreferBorderless.Visibility = LaunchMode && !GameControlsFrame ? Visibility.Visible : Visibility.Collapsed;
+        GameHeading.Text = LaunchMode ? "游戏" : "游戏窗口";
+        Games.PlaceholderText = LaunchMode ? "选择之前添加的游戏" : "选择游戏窗口";
+        ShowGamePicker(LaunchMode && Games.Items.Count == 0);
         try
         {
             var monitor = Monitor ?? throw new ArgumentException("请选择目标显示器。");
@@ -254,21 +304,32 @@ public sealed partial class MainWindow : Window
             GameArea.Visibility = Visibility.Visible;
             GameArea.Width = size.Width * scale; GameArea.Height = size.Height * scale;
             PlacePreview(monitor.Bounds, plan, scale);
+            SizeDiagram.SetReadout(plan.EstimatedDiagonalInches);
             RequestSize.Text = $"{size.Width} × {size.Height} px";
             Dimensions.Text = $"{plan.AspectLabel}  ·  约 {plan.EstimatedDiagonalInches:F1} 英寸  ·  {plan.EstimatedWidthCm:F1} × {plan.EstimatedHeightCm:F1} cm";
             preferences.Panels[monitor.DeviceId] = inches;
             request = candidate;
-            inputError = null;
+            if (!LaunchMode && Game is { } game)
+                (_, scalingError) = WindowController.PlanScaling(game.ClientArea, monitor.Bounds, size,
+                    Displays.Items.OfType<ComboBoxItem>().Select(item => (DisplayInfo)item.Tag), Scaling);
+            ShowScaleError(!LaunchMode && Game is { IsFullscreen: true }
+                ? "请先退出独占全屏或取消窗口置顶。" : scalingError);
         }
         catch (Exception ex)
         {
             GameArea.Visibility = Visibility.Collapsed;
-            lastScanArea = null;
-            scan?.Stop();
             BlackMargins.Text = "";
-            RequestSize.Text = "尺寸待确定"; inputError = Dimensions.Text = ex.Message;
+            RequestSize.Text = "尺寸待确定"; Dimensions.Text = ex.Message;
+            ShowScaleError(ex.Message);
         }
+        ShowSelection(request is { } layout ? EditedProfile(layout).Label : SelectedProfile.Label, Monitor);
         RenderActions();
+    }
+
+    private void ShowScaleError(string? message)
+    {
+        ScaleError.Message = message ?? "";
+        ScaleError.IsOpen = !string.IsNullOrWhiteSpace(message);
     }
 
     private void RenderActions()
@@ -279,14 +340,22 @@ public sealed partial class MainWindow : Window
         if (!canDrag) EndPreviewDrag();
         PanelCanvas.IsHitTestVisible = canDrag;
         DragHint.Visibility = canDrag ? Visibility.Visible : Visibility.Collapsed;
-        Games.IsEnabled = Displays.IsEnabled = PresetGroups.IsEnabled = Presets.IsEnabled = editable;
-        WidthInput.IsEnabled = HeightInput.IsEnabled = Diagonal.IsEnabled = Clip.IsEnabled = editable;
+        ToolTipService.SetToolTip(Scope, canDrag ? "拖动画面调整位置" : null);
+        PresetPicker.IsEnabled = DisplayPicker.IsEnabled = editable;
+        Games.IsEnabled = editable && (!LaunchMode || Games.Items.Count > 0);
+        Displays.IsEnabled = PresetGroups.IsEnabled = Presets.IsEnabled = editable;
+        WidthInput.IsEnabled = HeightInput.IsEnabled = Diagonal.IsEnabled = editable;
+        ScalingChoice.IsEnabled = ChooseGame.IsEnabled = PreferBorderless.IsEnabled = editable;
+        var allowClip = Scaling == WindowScaling.DirectUnlock;
+        Clip.Visibility = allowClip ? Visibility.Visible : Visibility.Collapsed;
+        Clip.IsEnabled = editable && allowClip;
         SizeMode.IsEnabled = TargetInches.IsEnabled = RatioChoice.IsEnabled = RatioText.IsEnabled = editable;
         SaveProfile.IsEnabled = CopyProfile.IsEnabled = editable && request != null;
         DeleteProfile.IsEnabled = editable && preferences.Profiles.Count > 1;
         foreach (var button in positions) button.IsEnabled = editable;
         ApplyButton.Visibility = idle ? Visibility.Visible : Visibility.Collapsed;
-        ApplyButton.IsEnabled = !busy && Game != null && request != null && !Game.IsFullscreen;
+        ApplyButton.IsEnabled = editable && request != null &&
+            (LaunchMode ? SelectedGamePath != null : Game is { IsFullscreen: false } && scalingError == null);
         PauseButton.Visibility = view is { Ready: true, Shrink: false } ? Visibility.Visible : Visibility.Collapsed;
         PauseButton.Content = view?.Paused == true ? "继续关灯" : "暂停关灯";
         RestoreButton.Visibility = idle ? Visibility.Collapsed : Visibility.Visible;
@@ -294,9 +363,7 @@ public sealed partial class MainWindow : Window
         if (view?.RestoreShortcut is { } shortcut && !pending.HasValue)
             RestoreButton.Content = $"恢复窗口 ({shortcut})";
         RestoreButton.IsEnabled = PauseButton.IsEnabled = !busy;
-        if (idle && !busy) Status.Text = inputError ?? (Game == null ? "请选择游戏窗口"
-            : Game.IsFullscreen ? "游戏处于全屏或无边框全屏，请先在游戏内切换为「窗口化」模式（带标题栏）再应用"
-            : "可以应用布局");
+        if (busy) ScaleError.IsOpen = false;
         RenderUpdate();
     }
 
@@ -314,7 +381,7 @@ public sealed partial class MainWindow : Window
             default: UpdateButton.Content = "检查更新"; break;
         }
         UpdateButton.IsEnabled = enabled;
-        UpdateNote.Text = updateNotice;
+        UpdateNote.Text = updatePhase == UpdatePhase.UpToDate ? "" : updateNotice;
     }
 
     private async void Update_Click(object sender, RoutedEventArgs e)
@@ -410,7 +477,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task ReadSessionAsync(string? notice = null)
+    private async Task ReadSessionAsync(string? error = null)
     {
         try
         {
@@ -424,14 +491,13 @@ public sealed partial class MainWindow : Window
                 if (closed || active?.Id != session.Id) return;
                 view = reply.View;
                 if (watched != session.Id) { watched = session.Id; _ = ObserveExitAsync(session); }
-                notice ??= view is null ? reply.Message : $"{view.State}  ·  请求 {view.Requested.Width} × {view.Requested.Height}  ·  实际 {(view.Actual is { } a ? $"{a.Width} × {a.Height}" : "等待回读")}";
+                if (!reply.Success) error ??= reply.Message;
             }
-            else if (pending.HasValue) notice ??= "检测到待恢复的窗口记录。";
         }
-        catch (Exception ex) { notice ??= ex.Message; }
+        catch (Exception ex) { error ??= ex.Message; }
         if (closed) return;
         RenderActions();
-        if (!string.IsNullOrWhiteSpace(notice)) Status.Text = notice;
+        if (error != null) ShowScaleError(error);
     }
 
     private async Task ObserveExitAsync(ActiveSession session)
@@ -445,26 +511,93 @@ public sealed partial class MainWindow : Window
         catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
         if (closed || busy || watched != session.Id) return;
         watched = null;
-        string notice = "上一次关灯会话已结束";
+        string? error = null;
         try
         {
             var report = JsonFiles.Read<SessionReport>(SessionConnection.ReportPath);
-            if (report.Id == session.Id && report.Recovery != null) notice = report.Reason + " · " + report.Recovery.Message;
+            if (report.Id == session.Id && report.Recovery is { Success: false }) error = report.Reason + " · " + report.Recovery.Message;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) { }
-        await ReadSessionAsync(notice);
+        await ReadSessionAsync(error);
+    }
+
+    private TaskCompletionSource? wallpaperPrompt;
+    private bool wallpaperReminderSeen;
+
+    private static bool WallpaperEngineRunning()
+    {
+        using var current = Process.GetCurrentProcess();
+        foreach (var name in new[] { "wallpaper32", "wallpaper64" })
+        {
+            var players = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var player in players)
+                {
+                    try { if (player.SessionId == current.SessionId && !player.HasExited) return true; }
+                    catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                }
+            }
+            finally { foreach (var player in players) player.Dispose(); }
+        }
+        return false;
+    }
+
+    private async Task ShowWallpaperReminderAsync()
+    {
+        if (wallpaperReminderSeen || !WallpaperEngineRunning()) return;
+        wallpaperPrompt = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        WorkspaceNav.IsEnabled = false;
+        WallpaperNotice.Visibility = Visibility.Visible;
+        ContinueBlackout.Focus(FocusState.Programmatic);
+        try { await wallpaperPrompt.Task; wallpaperReminderSeen = true; }
+        finally
+        {
+            wallpaperPrompt = null;
+            WallpaperNotice.Visibility = Visibility.Collapsed;
+            WorkspaceNav.IsEnabled = true;
+        }
+    }
+
+    private void CancelWallpaper_Click(object sender, RoutedEventArgs e) => wallpaperPrompt?.TrySetCanceled();
+    private void ContinueBlackout_Click(object sender, RoutedEventArgs e) => wallpaperPrompt?.TrySetResult();
+    private void LaunchDecision_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != global::Windows.System.VirtualKey.Escape) return;
+        e.Handled = true;
+        decision?.TrySetCanceled();
+    }
+
+    private void WallpaperNotice_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key != global::Windows.System.VirtualKey.Escape) return;
+        e.Handled = true;
+        wallpaperPrompt?.TrySetCanceled();
     }
 
     private async void Apply_Click(object sender, RoutedEventArgs e)
     {
-        if (busy || Game is not { } game || Monitor is not { } monitor || request is not { } layout || game.IsFullscreen) return;
-        busy = true; RenderActions(); Status.Text = "正在保存窗口并应用布局…";
+        if (!ApplyButton.IsEnabled || Monitor is not { } monitor || request is not { } layout) return;
+        var game = Game;
+        var scaling = Scaling;
+        busy = true; RenderActions();
         try
         {
+            if (LaunchMode && SelectedGamePath is { } path) CheckGameFile(path);
+            await ShowWallpaperReminderAsync();
             var profile = EditedProfile(layout);
-            PersistProfile(profile, game.Identity.ProcessName);
-            // 应用成功后设置界面就退场，会话按精简模式启动：只留恢复入口，不再占用屏幕。
-            var result = await HostClient.ApplyAsync(game, monitor, layout, true, profile.Clip);
+            if (LaunchMode)
+            {
+                (game, scaling) = await PrepareGameAsync(monitor, layout, profile);
+            }
+            else
+            {
+                if (game == null) throw new InvalidOperationException("请选择游戏窗口。");
+                PersistProfile(profile, game.Identity.ProcessName);
+            }
+            // 保留预设的鼠标偏好，仅在主动改变游戏窗口大小时应用。
+            var result = await HostClient.ApplyAsync(game, monitor, layout, true,
+                profile.Clip && scaling == WindowScaling.DirectUnlock, scaling);
             busy = false;
             if (result.Success)
             {
@@ -473,6 +606,7 @@ public sealed partial class MainWindow : Window
             }
             await ReadSessionAsync(result.Message);
         }
+        catch (OperationCanceledException) { busy = false; await ReadSessionAsync(); }
         catch (Exception ex) { busy = false; await ReadSessionAsync(ex.Message); }
     }
 
@@ -481,25 +615,31 @@ public sealed partial class MainWindow : Window
     private async Task ControlAsync(bool restore)
     {
         if (busy) return;
-        busy = true; RenderActions(); string? message = null;
+        busy = true; RenderActions();
+        var retryId = restore ? pending : null;
+        string? error = null;
+        string? recoveryMessage = null;
         try
         {
-            if (restore && pending is Guid id) message = await HostClient.RecoverAsync(id);
+            if (retryId is Guid id) recoveryMessage = await HostClient.RecoverAsync(id);
             else if (active != null)
             {
-                Status.Text = restore ? "正在恢复原窗口…" : "正在更新关灯状态…";
                 var reply = await SessionConnection.SendAsync(active, restore ? "StopAndRestore" : "Toggle");
-                if (restore || !reply.Success) message = reply.Message;
+                if (!reply.Success) error = reply.Message;
+                if (restore && reply.Success) SizeDiagram.Calibrate();
             }
         }
-        catch (Exception ex) { message = ex.Message; }
+        catch (Exception ex) { error = ex.Message; }
         busy = false;
-        await ReadSessionAsync(message);
+        await ReadSessionAsync(error);
+        if (!closed && pending == retryId && !ScaleError.IsOpen && recoveryMessage != null)
+            ShowScaleError(recoveryMessage);
     }
 
     private void SetNavigationLabel(NavigationViewItem item, string title)
     {
-        var slot = new Border { Width = 3, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        if (item.Tag is string) AttachSectionColors(item);
+        var slot = new Border { Width = 3, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Tag = item.Tag };
         markerSlots.Add(item, slot);
         var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
         label.Children.Add(slot);
@@ -514,9 +654,11 @@ public sealed partial class MainWindow : Window
         if (selected?.Tag is string && !MonitorNav.IsExpanded) selected = MonitorNav;
         var slot = selected == null ? null : markerSlots.GetValueOrDefault(selected);
         if (slot == activeMarkerSlot) return;
+        var previous = activeMarkerSlot;
         if (activeMarkerSlot != null) activeMarkerSlot.Child = null;
         activeMarkerSlot = slot;
         if (slot != null) slot.Child = sidebarMarker;
+        MoveSectionMarker(previous, slot);
     }
 
     private void UpdateMonitorMenus(bool connected)
@@ -558,9 +700,13 @@ public sealed partial class MainWindow : Window
         if (args.SelectedItem is not NavigationViewItem item) return;
         bool child = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);
         bool monitor = child || item == MonitorNav;
-        ScaleWorkspace.Visibility = ScaleFooter.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
+        ScaleWorkspace.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
         MonitorHost.Visibility = monitor ? Visibility.Visible : Visibility.Collapsed;
-        if (!monitor) return;
+        if (!monitor)
+        {
+            monitorPage?.HideSection();
+            return;
+        }
         if (monitorPage == null)
         {
             monitorPage = new MonitorPanel(AppWindow.Id,
@@ -571,9 +717,19 @@ public sealed partial class MainWindow : Window
         await monitorPage.ShowSectionAsync(section);
     }
 
-    private void Edited(object sender, SelectionChangedEventArgs e) => Preview();
-    private void ClipEdited(object sender, RoutedEventArgs e) => Preview();
-    private void DisplayChanged(object sender, SelectionChangedEventArgs e)
+    private void Edited(object sender, SelectionChangedEventArgs e)
+    {
+        if (!initialized || editing) return;
+        Preview();
+        if (LaunchMode && SelectedGamePath is { } path)
+        {
+            try { CheckGameFile(path); SaveLaunchSelection(path); }
+            catch (Exception ex) { ShowScaleError(ex.Message); }
+        }
+    }
+    private void ScalingOption_Click(object sender, RoutedEventArgs e) => Preview();
+    private void DisplayChanged(object sender, SelectionChangedEventArgs e) => UpdateDisplayLayout();
+    private void UpdateDisplayLayout()
     {
         if (!initialized || editing) return;
         editing = true;

@@ -80,7 +80,7 @@ public sealed partial class MonitorPanel
         var active = snapshot.Where(p => IncludedInMode(p.Key, snapshot)).ToDictionary();
         if (active.Count == 0) throw new IOException("当前设备没有可保存的调节值，请检查连接。");
         string file = await DeviceFileAsync("picture-presets");
-        var form = new StackPanel { Spacing = 8, MinWidth = 230 };
+        var form = new StackPanel { Spacing = 10, MinWidth = 230 };
         var name = new TextBox { Header = "预设名称", MaxLength = 50, PlaceholderText = "例如：夜间游戏" };
         form.Children.Add(name);
         form.Children.Add(Label("包含的设置"));
@@ -96,6 +96,7 @@ public sealed partial class MonitorPanel
         }
         if (!checks.ContainsKey(preferred)) checks.Values.First().IsChecked = true;
         var error = Label("");
+        error.Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["BrickBrush"];
         form.Children.Add(error);
         var dialog = new ContentDialog { XamlRoot = XamlRoot, Title = "保存显示器预设", Content = form,
             PrimaryButtonText = "保存", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary };
@@ -130,17 +131,21 @@ public sealed partial class MonitorPanel
     {
         if (!Connected) { Notice.Text = "连接显示器后可查看它的预设。"; return; }
         string file = await DeviceFileAsync("picture-presets");
-        var library = LoadLibrary(file);
+        var library = await ReadForPageAsync(() => LoadLibrary(file));
+        ClearPlaceholders();
         if (library.Count == 0)
             ToolsList.Children.Add(Label("这台显示器还没有预设。调好参数后，点右上角「保存预设」。"));
         else
         {
             var names = library.Keys.Order(StringComparer.CurrentCultureIgnoreCase).ToArray();
             var list = new ListView { SelectionMode = ListViewSelectionMode.Single, ItemsSource = names,
-                MaxHeight = 216, HorizontalContentAlignment = HorizontalAlignment.Stretch };
+                Background = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["SurfaceSoftBrush"],
+                CornerRadius = (CornerRadius)Application.Current.Resources["ControlCornerRadius"],
+                Padding = new Thickness(4),
+                MaxHeight = 306, VerticalAlignment = VerticalAlignment.Top, HorizontalContentAlignment = HorizontalAlignment.Stretch };
             AutomationProperties.SetName(list, "已保存的显示器预设");
             list.SelectedItem = selectedPreset != null && library.ContainsKey(selectedPreset) ? selectedPreset : names[0];
-            var details = new StackPanel { Spacing = 8, Margin = new Thickness(0, 8, 0, 8) };
+            var details = new StackPanel { Spacing = 8 };
             void Select()
             {
                 selectedPreset = list.SelectedItem as string;
@@ -152,15 +157,14 @@ public sealed partial class MonitorPanel
                 {
                     var group = values.Where(p => GroupOf(p.Key) == area).Select(Describe).ToArray();
                     if (group.Length == 0) continue;
-                    details.Children.Add(new TextBlock { Text = $"{title} · {group.Length} 项", FontSize = 16 });
-                    details.Children.Add(Label(string.Join("　·　", group)));
+                    details.Children.Add(new TextBlock { Text = $"{title} · {group.Length} 项",
+                        Style = (Style)Application.Current.Resources["SectionTitleTextStyle"], FontSize = 16,
+                        Margin = new Thickness(0, details.Children.Count == 0 ? 0 : 10, 0, 0) });
+                    details.Children.Add(Hint(string.Join("　·　", group)));
                 }
             }
             Select();
             list.SelectionChanged += (_, _) => Select();
-            ToolsList.Children.Add(list);
-            ToolsList.Children.Add(details);
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
             var apply = ActionButton("应用预设", async () =>
             {
                 var name = (string)list.SelectedItem;
@@ -169,9 +173,8 @@ public sealed partial class MonitorPanel
                 finally { if (!Token.IsCancellationRequested) await RenderAsync(); }
                 Notice.Text = $"已应用并回读「{name}」。";
             });
-            apply.Style = SavePreset.Style;
-            actions.Children.Add(apply);
-            actions.Children.Add(ActionButton("更新预设", async () =>
+            apply.Style = PrimaryAction;
+            var update = ActionButton("更新预设", async () =>
             {
                 var name = (string)list.SelectedItem;
                 var stored = library[name];
@@ -190,8 +193,8 @@ public sealed partial class MonitorPanel
                 JsonFiles.Write(file, latest);
                 await RenderAsync();
                 Notice.Text = $"已更新「{name}」。";
-            }));
-            var remove = new Button { Content = "删除…" };
+            });
+            var remove = new Button { Content = "删除…", HorizontalAlignment = HorizontalAlignment.Stretch };
             remove.Click += async (_, _) => await WorkAsync(async () =>
             {
                 var name = (string)list.SelectedItem;
@@ -203,11 +206,13 @@ public sealed partial class MonitorPanel
                 await RenderAsync();
                 Notice.Text = $"已删除「{name}」。";
             });
-            actions.Children.Add(remove);
-            ToolsList.Children.Add(actions);
+            var summary = new StackPanel { Spacing = 14 };
+            summary.Children.Add(details);
+            summary.Children.Add(ActionRow(apply, update, remove));
+            ToolsList.Children.Add(SplitViewRow(list, summary, 242));
         }
         var backup = await DeviceFileAsync("before-preset");
-        if (File.Exists(backup) && AreasOf(JsonFiles.Read<PresetValues>(backup)) != Area.None)
+        if (await ReadForPageAsync(() => File.Exists(backup) && AreasOf(JsonFiles.Read<PresetValues>(backup)) != Area.None))
             ToolsList.Children.Add(ActionButton("恢复使用预设前的设置", async () =>
             {
                 var values = JsonFiles.Read<PresetValues>(backup);
@@ -224,26 +229,25 @@ public sealed partial class MonitorPanel
     /// <summary>
     /// 确认弹窗的按钮自己摆。ContentDialog 只会把强调色给「默认按钮」，把默认按钮设成取消时，
     /// 被涂成强调色的就是取消，真正要执行的动作反而是灰的；内置按钮行还会等分整个对话框宽度。
-    /// 按钮样式直接取主题里的 AccentButtonStyle 和默认按钮，颜色、圆角、hover 与页面其它按钮同源。
+    /// 按钮使用全局主按钮及普通按钮样式，与页面控件一致。
     /// </summary>
     private async Task<bool> ConfirmActionAsync(string title, string description, string button)
     {
         var confirm = new Button
         {
             Content = button, MinWidth = 88, Padding = new Thickness(16, 5, 16, 5),
-            Style = (Style)Application.Current.Resources["AccentButtonStyle"]
+            Style = (Style)Application.Current.Resources["PrimaryButtonStyle"]
         };
         var cancel = new Button { Content = "取消", MinWidth = 88, Padding = new Thickness(16, 5, 16, 5) };
-        var body = new StackPanel { Spacing = 8, MaxWidth = 380 };
+        var body = new StackPanel { Spacing = 10, MaxWidth = 380 };
         body.Children.Add(new TextBlock
         {
-            Text = title, FontSize = 20, TextWrapping = TextWrapping.Wrap
+            Text = title, Style = (Style)Application.Current.Resources["SectionTitleTextStyle"],
+            FontSize = 20, TextWrapping = TextWrapping.Wrap
         });
         body.Children.Add(new TextBlock
         {
-            Text = description, FontSize = 13, TextWrapping = TextWrapping.Wrap,
-            Foreground = new Microsoft.UI.Xaml.Media.SolidColorBrush(
-                global::Windows.UI.Color.FromArgb(255, 89, 84, 69)),
+            Text = description, Style = (Style)PageRoot.Resources["MonitorHintStyle"],
             Margin = new Thickness(0, 0, 0, 10)
         });
         var actions = new StackPanel
