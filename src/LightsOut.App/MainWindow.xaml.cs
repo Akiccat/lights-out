@@ -28,15 +28,8 @@ public sealed partial class MainWindow : Window
     private WindowScaling Scaling => LaunchMode ? WindowScaling.PositionOnly :
         ScalingChoice.SelectedItem == ResizeChoice ? WindowScaling.DirectUnlock : WindowScaling.ThumbnailOnly;
     private string? scalingError;
-    private MonitorPanel? monitorPage;
-    private bool monitorConnected;
     private bool closing, cleanupFinished, checkingOnActivation;
     private readonly CancellationTokenSource windowLifetime = new();
-    private readonly Border sidebarMarker = new();
-    private readonly long markerCallback;
-    private readonly Dictionary<NavigationViewItem, Border> markerSlots = [];
-    private Border? activeMarkerSlot;
-    private readonly Dictionary<MonitorSection, NavigationViewItem> monitorItems = [];
     private Alignment alignment;
     private RelativePosition? freePosition;
     private enum UpdatePhase { Idle, Checking, UpToDate, Available, Downloading, Staging, Failed }
@@ -62,7 +55,6 @@ public sealed partial class MainWindow : Window
         {
             if (cleanupFinished) return;
             if (busy) { wallpaperPrompt?.TrySetCanceled(); decision?.TrySetCanceled(); gameWait?.Cancel(); e.Cancel = true; return; }
-            if (monitorPage == null) return;
             e.Cancel = true;
             await CloseAfterCleanupAsync();
         };
@@ -71,21 +63,12 @@ public sealed partial class MainWindow : Window
             closed = true;
             windowLifetime.Cancel();
             windowLifetime.Dispose();
-            MonitorNav.UnregisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, markerCallback);
-            monitorPage?.Dispose();
-            monitorPage = null;
-            MonitorHost.Content = null;
         };
-        sidebarMarker.Style = (Style)ConsoleRoot.Resources["SidebarMarker"];
-        markerCallback = MonitorNav.RegisterPropertyChangedCallback(NavigationViewItem.IsExpandedProperty, (_, _) => UpdateSidebarMarker());
-        SetNavigationLabel(ScaleNav, (string)ScaleNav.Content);
-        SetNavigationLabel(MonitorNav, (string)MonitorNav.Content);
         // ComboBox 模板会把按下事件标记为已处理，XAML 事件接不到，所以用 AddHandler 强制订阅：
         // 必须在弹窗展开之前把列表刷新好，否则展开后重建 ItemsSource 会让弹窗闪一下甚至收起。
         Games.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(GamesPointerPressed), true);
         Games.DropDownClosed += (_, _) => gamesScannedAt = 0;
         Displays.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(DisplaysPointerPressed), true);
-        WorkspaceNav.SelectedItem = ScaleNav;
         var loadIssue = LoadSettings();
         ScalingChoice.SelectedItem = preferences.Scaling switch
         {
@@ -131,8 +114,8 @@ public sealed partial class MainWindow : Window
         ConsoleRoot.IsHitTestVisible = false;
         // Leave the native Closing notification before requesting the final close.
         await Task.Yield();
-        try { if (monitorPage != null) await monitorPage.ShutdownAsync(); }
-        finally { cleanupFinished = true; if (!closed) Close(); }
+        cleanupFinished = true;
+        if (!closed) Close();
     }
 
     private string? LoadSettings()
@@ -547,7 +530,7 @@ public sealed partial class MainWindow : Window
     {
         if (wallpaperReminderSeen || !WallpaperEngineRunning()) return;
         wallpaperPrompt = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        WorkspaceNav.IsEnabled = false;
+        ScaleWorkspace.IsEnabled = false;
         WallpaperNotice.Visibility = Visibility.Visible;
         ContinueBlackout.Focus(FocusState.Programmatic);
         try { await wallpaperPrompt.Task; wallpaperReminderSeen = true; }
@@ -555,7 +538,7 @@ public sealed partial class MainWindow : Window
         {
             wallpaperPrompt = null;
             WallpaperNotice.Visibility = Visibility.Collapsed;
-            WorkspaceNav.IsEnabled = true;
+            ScaleWorkspace.IsEnabled = true;
         }
     }
 
@@ -634,87 +617,6 @@ public sealed partial class MainWindow : Window
         await ReadSessionAsync(error);
         if (!closed && pending == retryId && !ScaleError.IsOpen && recoveryMessage != null)
             ShowScaleError(recoveryMessage);
-    }
-
-    private void SetNavigationLabel(NavigationViewItem item, string title)
-    {
-        if (item.Tag is string) AttachSectionColors(item);
-        var slot = new Border { Width = 3, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false, Tag = item.Tag };
-        markerSlots.Add(item, slot);
-        var label = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        label.Children.Add(slot);
-        label.Children.Add(new TextBlock { Text = title, VerticalAlignment = VerticalAlignment.Center });
-        item.Content = label;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(item, title);
-    }
-
-    private void UpdateSidebarMarker()
-    {
-        var selected = WorkspaceNav.SelectedItem as NavigationViewItem;
-        if (selected?.Tag is string && !MonitorNav.IsExpanded) selected = MonitorNav;
-        var slot = selected == null ? null : markerSlots.GetValueOrDefault(selected);
-        if (slot == activeMarkerSlot) return;
-        var previous = activeMarkerSlot;
-        if (activeMarkerSlot != null) activeMarkerSlot.Child = null;
-        activeMarkerSlot = slot;
-        if (slot != null) slot.Child = sidebarMarker;
-        MoveSectionMarker(previous, slot);
-    }
-
-    private void UpdateMonitorMenus(bool connected)
-    {
-        if (monitorConnected == connected) return;
-        monitorConnected = connected;
-        bool onMonitor = MonitorHost.Visibility == Visibility.Visible;
-        if (!connected)
-        {
-            if (onMonitor) WorkspaceNav.SelectedItem = MonitorNav;
-            MonitorNav.MenuItems.Clear();
-            MonitorNav.IsExpanded = false;
-            return;
-        }
-        foreach (var (section, title) in MonitorPanel.Sections)
-        {
-            if (!monitorItems.TryGetValue(section, out var item))
-            {
-                item = new NavigationViewItem { Tag = section.ToString() };
-                SetNavigationLabel(item, title);
-                monitorItems.Add(section, item);
-            }
-            MonitorNav.MenuItems.Add(item);
-        }
-        if (onMonitor) SelectMonitorSection(monitorPage?.CurrentSection ?? MonitorSection.Connection);
-    }
-
-    private void SelectMonitorSection(MonitorSection section)
-    {
-        if (!monitorConnected) { WorkspaceNav.SelectedItem = MonitorNav; return; }
-        MonitorNav.IsExpanded = true;
-        WorkspaceNav.SelectedItem = monitorItems[section];
-    }
-
-    private async void WorkspaceChanged(NavigationView sender, NavigationViewSelectionChangedEventArgs args)
-    {
-        if (closing || closed || ScaleWorkspace == null) return;
-        UpdateSidebarMarker();
-        if (args.SelectedItem is not NavigationViewItem item) return;
-        bool child = Enum.TryParse<MonitorSection>(item.Tag as string, out var section);
-        bool monitor = child || item == MonitorNav;
-        ScaleWorkspace.Visibility = monitor ? Visibility.Collapsed : Visibility.Visible;
-        MonitorHost.Visibility = monitor ? Visibility.Visible : Visibility.Collapsed;
-        if (!monitor)
-        {
-            monitorPage?.HideSection();
-            return;
-        }
-        if (monitorPage == null)
-        {
-            monitorPage = new MonitorPanel(AppWindow.Id,
-                requested => { if (MonitorHost.Visibility == Visibility.Visible) SelectMonitorSection(requested); },
-                enabled => MonitorNav.IsEnabled = enabled, UpdateMonitorMenus);
-            MonitorHost.Content = monitorPage;
-        }
-        await monitorPage.ShowSectionAsync(section);
     }
 
     private void Edited(object sender, SelectionChangedEventArgs e)

@@ -31,12 +31,11 @@ jobs:
           "value=$value" >> $env:GITHUB_OUTPUT
           Write-Host "version = $value"
 
-      # 电视端组件（apk / jar）随源码提交，这里跳过 JDK 与 Android SDK 的构建
       - name: Publish
         shell: pwsh
         run: |
           $stage = Join-Path $env:RUNNER_TEMP 'stage'
-          dotnet publish src/LightsOut.App/LightsOut.App.csproj -c Release -p:Platform=x64 -p:SkipCompanionBuild=true --nologo -o (Join-Path $stage 'app')
+          dotnet publish src/LightsOut.App/LightsOut.App.csproj -c Release -p:Platform=x64 --nologo -o (Join-Path $stage 'app')
           if ($LASTEXITCODE) { throw 'LightsOut.App publish failed' }
           dotnet publish src/LightsOut.Host/LightsOut.Host.csproj -c Release -p:Platform=x64 --nologo -o (Join-Path $stage 'app')
           if ($LASTEXITCODE) { throw 'LightsOut.Host publish failed' }
@@ -58,10 +57,9 @@ jobs:
           $stage = Join-Path $env:RUNNER_TEMP 'stage'
           $required = @(
             'LightsOut.exe', 'LightsOut.portable', 'app\LightsOut.App.exe',
-            'app\Assets\LightsOut.Monitor.apk', 'app\Assets\PanelTool.jar',
             'app\Assets\Eclipse.png', 'app\Assets\LogoStar.png', 'app\PreviewScene.xbf',
             'app\Assets\LightsOut.ico', 'app\size-presets.json', 'app\Microsoft.ui.xaml.dll',
-            'app\resources.pri', 'app\App.xbf', 'app\MainWindow.xbf', 'app\MonitorPanel.xbf',
+            'app\resources.pri', 'app\App.xbf', 'app\MainWindow.xbf',
             'app\coreclr.dll', 'app\LightsOut.Host.exe', 'app\LightsOut.Host.deps.json',
             'app\LightsOut.App.deps.json'
           )

@@ -151,8 +151,6 @@ public sealed partial class MainWindow
         var current = running == null ? null : (WindowedGame.MainWindowOf(running)
             ?? throw new InvalidOperationException("游戏正在启动或已最小化。等游戏窗口显示后，再点「应用关灯」。"));
 
-        var navigationEnabled = MonitorNav.IsEnabled;
-        MonitorNav.IsEnabled = false;
         try
         {
             if (current != null)
@@ -206,7 +204,6 @@ public sealed partial class MainWindow
         {
             gameWait = null;
             CancelGameWait.Visibility = Visibility.Collapsed;
-            MonitorNav.IsEnabled = navigationEnabled;
         }
     }
 

@@ -66,119 +66,7 @@
             </Button>
         </Grid>
 
-        <NavigationView x:Name="WorkspaceNav" Grid.Row="1" PaneDisplayMode="Left" OpenPaneLength="176" Background="#F2EDE2"
-                        IsBackButtonVisible="Collapsed" IsPaneToggleButtonVisible="False" IsSettingsVisible="False"
-                        IsTitleBarAutoPaddingEnabled="False" IsPaneOpen="True" AlwaysShowHeader="False"
-                        SelectionChanged="WorkspaceChanged" AutomationProperties.Name="工作区导航">
-            <NavigationView.Resources>
-                <SolidColorBrush x:Key="NavigationViewSelectionIndicatorForeground" Color="Transparent"/>
-                <SolidColorBrush x:Key="NavigationViewExpandedPaneBackground" Color="#F2EDE2"/>
-                <SolidColorBrush x:Key="NavigationViewContentBackground" Color="#FAF7EF"/>
-                <SolidColorBrush x:Key="NavigationViewContentGridBorderBrush" Color="#E2D9C8"/>
-                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelected" Color="#D9E4D8"/>
-                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPointerOver" Color="#CDDCCF"/>
-                <SolidColorBrush x:Key="NavigationViewItemBackgroundSelectedPressed" Color="#C2D5C5"/>
-                <SolidColorBrush x:Key="NavigationViewItemForegroundSelected" Color="#3C3837"/>
-                <SolidColorBrush x:Key="NavigationViewItemBackgroundPointerOver" Color="#EBE5D8"/>
-                <StaticResource x:Key="NavigationViewContentGridCornerRadius" ResourceKey="SurfaceRadius"/>
-                <Thickness x:Key="NavigationViewContentGridBorderThickness">1</Thickness>
-                <Thickness x:Key="NavigationViewContentMargin">0,10,10,10</Thickness>
-            </NavigationView.Resources>
-            <NavigationView.MenuItems>
-                <NavigationViewItem x:Name="ScaleNav" Content="窗口缩放">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE740;"/></NavigationViewItem.Icon>
-                </NavigationViewItem>
-                <NavigationViewItem x:Name="MonitorNav" Content="显示器工具">
-                    <NavigationViewItem.Icon><FontIcon Glyph="&#xE7F4;"/></NavigationViewItem.Icon>
-                </NavigationViewItem>
-            </NavigationView.MenuItems>
-            <NavigationView.PaneFooter>
-                <Viewbox x:Name="FlightMark" MaxHeight="236" Margin="0,0,0,-8" Stretch="Uniform" VerticalAlignment="Bottom"
-                         IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-                    <Canvas Width="176" Height="232">
-                        <Canvas.Clip><RectangleGeometry Rect="0,0,176,232"/></Canvas.Clip>
-
-                        <Canvas.Resources>
-                            <SolidColorBrush x:Key="ChartPaper" Color="#F2EDE2"/>
-                            <SolidColorBrush x:Key="ChartInk" Color="#547469"/>
-                            <Style x:Key="Meridian" TargetType="Path">
-                                <Setter Property="Stroke" Value="{StaticResource SageBrush}"/>
-                                <Setter Property="StrokeThickness" Value="1.1"/>
-                            </Style>
-                        </Canvas.Resources>
-
-                        <Canvas>
-                            <Canvas.RenderTransform><TranslateTransform x:Name="SkyPose"/></Canvas.RenderTransform>
-                            <Path Stroke="{StaticResource SageBrush}" StrokeThickness=".85" Data="M-6,167 Q62,74 185,64"/>
-                            <Path Stroke="{StaticResource SageBrush}" StrokeThickness=".8" StrokeDashArray="2,5" Data="M-6,162 Q62,69 185,59"/>
-                            <Canvas>
-                                <Canvas.RenderTransform><TranslateTransform x:Name="Satellite"/></Canvas.RenderTransform>
-                                <Ellipse Width="10" Height="10" Canvas.Left="-5" Canvas.Top="-5" Stroke="{StaticResource ChartInk}"
-                                         Fill="{StaticResource ChartPaper}" StrokeThickness="1.4"/>
-                                <Path Stroke="{StaticResource ChartInk}" StrokeThickness="1.15" Data="M-9,3.5 L9,-3.5"/>
-                            </Canvas>
-                        </Canvas>
-                        <Path Canvas.Left="22" Canvas.Top="92" Stroke="{StaticResource ChartInk}" StrokeThickness="1.2"
-                              Data="M-6,0 H6 M0,-7 V7">
-                            <Path.RenderTransform><ScaleTransform x:Name="WestSpark"/></Path.RenderTransform>
-                        </Path>
-                        <Path Canvas.Left="149" Canvas.Top="27" Stroke="{StaticResource AmberBrush}" StrokeThickness="1.4"
-                              Data="M-5,0 H5 M0,-6 V6">
-                            <Path.RenderTransform><ScaleTransform x:Name="EastSpark"/></Path.RenderTransform>
-                        </Path>
-
-                        <!-- A tilted wire globe. Its centre stays outside the print. -->
-                        <Canvas Canvas.Left="178" Canvas.Top="248">
-                            <Canvas.RenderTransform><CompositeTransform x:Name="GlobePose" Rotation="16"/></Canvas.RenderTransform>
-                            <Ellipse Canvas.Left="-131" Canvas.Top="-131" Width="262" Height="262"
-                                     Stroke="{StaticResource SageBrush}" StrokeThickness=".9" StrokeDashArray="1,4"/>
-                            <Ellipse Canvas.Left="-125" Canvas.Top="-125" Width="250" Height="250"
-                                     Stroke="{StaticResource ChartInk}" StrokeThickness="1.45" Fill="{StaticResource ChartPaper}"/>
-                            <Path Stroke="{StaticResource SageBrush}" StrokeThickness=".95"
-                                  Data="M-100,-75 Q0,-55 100,-75 M-120,-35 Q0,-11 120,-35"/>
-                            <Canvas x:Name="Meridians">
-                                <Path Style="{StaticResource Meridian}" Data="M0,-125 A125,125 0 0 0 0,125"/>
-                                <Path Style="{StaticResource Meridian}" Data="M0,-125 A125,125 0 0 0 0,125"/>
-                                <Path Style="{StaticResource Meridian}" Data="M0,-125 A125,125 0 0 0 0,125"/>
-                            </Canvas>
-                        </Canvas>
-
-                        <Path Stroke="{StaticResource ChartPaper}" StrokeThickness="4" Data="M-8,210 Q88,211 188,143"/>
-                        <Path Stroke="{StaticResource ChartInk}" StrokeThickness="1" Data="M-8,210 Q88,211 188,143"/>
-                        <Path Stroke="{StaticResource AmberBrush}" StrokeThickness="2">
-                            <Path.Data>
-                                <PathGeometry>
-                                    <PathFigure x:Name="ArcStart">
-                                        <QuadraticBezierSegment x:Name="ArcTip"/>
-                                    </PathFigure>
-                                </PathGeometry>
-                            </Path.Data>
-                        </Path>
-                        <Canvas>
-                            <Canvas.RenderTransform><TranslateTransform x:Name="Beacon"/></Canvas.RenderTransform>
-                            <Ellipse Canvas.Left="-6" Canvas.Top="-6" Width="12" Height="12" Fill="{StaticResource ChartPaper}"
-                                     Stroke="{StaticResource BrickBrush}" StrokeThickness="1.4"/>
-                            <Ellipse Canvas.Left="-2" Canvas.Top="-2" Width="4" Height="4" Fill="{StaticResource AmberBrush}"/>
-                        </Canvas>
-
-                        <Path x:Name="RibbonPaper" Fill="{StaticResource ChartPaper}"/>
-                        <Path x:Name="RedTrail" Fill="{StaticResource BrickBrush}"/>
-                        <Path x:Name="GoldTrail" Fill="{StaticResource AmberBrush}"/>
-                        <Path x:Name="GreenTrail" Fill="{StaticResource SageBrush}"/>
-                        <Path Stroke="{StaticResource ChartPaper}" StrokeThickness="1.5" Data="M-5,0 H5 M0,-8 V8">
-                            <Path.RenderTransform><CompositeTransform x:Name="Glint"/></Path.RenderTransform>
-                        </Path>
-
-                        <Image x:Name="TrailStar" Width="36" Height="36" Canvas.Left="-18" Canvas.Top="-18"
-                               RenderTransformOrigin="0.5,0.5" AutomationProperties.AccessibilityView="Raw">
-                            <Image.RenderTransform><CompositeTransform x:Name="StarPose"/></Image.RenderTransform>
-                        </Image>
-                    </Canvas>
-                </Viewbox>
-            </NavigationView.PaneFooter>
-            <Grid>
-                <ContentControl x:Name="MonitorHost" Visibility="Collapsed"
-                                HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" IsTabStop="False"/>
+        <Grid Grid.Row="1">
                 <ScrollViewer x:Name="ScaleWorkspace" HorizontalScrollMode="Disabled" VerticalScrollBarVisibility="Auto"
                               Background="#FAF7EF" VerticalContentAlignment="Top">
                     <Grid x:Name="Body" MaxWidth="1080" Padding="44,42" ColumnSpacing="54">
@@ -419,21 +307,6 @@
                 <InfoBar x:Name="ScaleError" Severity="Error" VerticalAlignment="Top" Margin="16" MaxWidth="640"
                          Visibility="{Binding Visibility, ElementName=ScaleWorkspace}"/>
             </Grid>
-        </NavigationView>
-        <!-- A single travelling marker can cross item boundaries without being
-             clipped by each navigation button's rounded corners. -->
-        <Border x:Name="MarkerFlight" Grid.Row="1" Style="{StaticResource SidebarMarker}"
-                HorizontalAlignment="Left" VerticalAlignment="Top" Opacity="0"
-                IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw">
-            <Border.RenderTransform><CompositeTransform x:Name="MarkerPose" CenterY="8"/></Border.RenderTransform>
-            <Border.Background>
-                <LinearGradientBrush StartPoint="0,0" EndPoint="0,1">
-                    <GradientStop Color="#93B29A" Offset="0"/>
-                    <GradientStop Color="#E49D41" Offset=".45"/>
-                    <GradientStop Color="#932E22" Offset="1"/>
-                </LinearGradientBrush>
-            </Border.Background>
-        </Border>
         <Grid x:Name="LaunchDecision" Grid.Row="1" Visibility="Collapsed" Background="{ThemeResource ContentDialogSmokeFill}"
               KeyDown="LaunchDecision_KeyDown" TabFocusNavigation="Cycle">
             <Border x:Name="DecisionPanel" Style="{StaticResource SurfaceCardStyle}" Padding="24" Margin="20" MaxWidth="508" VerticalAlignment="Center">

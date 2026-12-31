@@ -755,3 +755,12 @@ Host 与 `LightsOut.Windows` 的 `shrink` 逻辑没有改动：命令行 `apply`
 - 新增/完善尺寸预设与显示器预设的保存、编辑、删除与确认弹窗样式。
 
 打包为 `LightsOut-0.5.0-win-x64`。
+
+## 0.5.1 · 显示器工具拆分为独立项目（2026-12-31）
+
+- 显示器工具整体迁出到独立仓库 `Akiccat/monitor-tools`，成为独立应用「Lights Out · 显示器工具」（版本从 1.0.0 起，独立发布、独立更新）：`MonitorPanel`、`MonitorConnection` / `MonitorPresets` / `MonitorDeviceTools` / `MonitorLayout` / `MonitorLoading`、`MonitorTools/*` 设备通信代码、电视端 APK / jar 源码与成品、`assets/adb`、`scripts/build-monitor.ps1`、`scripts/build-paneltool.ps1` 全部移除。
+- 主窗口移除左侧导航与侧栏星轨/分节动效（去掉 `NavigationView`、`MonitorHost`、`StarTrail.cs`、`SectionMotion.cs`、`NumberMotion.cs`），窗口缩放内容直接铺满主区域；`SpectrumBrush` 保留给按钮扫光使用。
+- `LightsOut.App.csproj`、`scripts/package.ps1`、`.github/workflows/release.yml` 移除电视端组件与 adb 资源条目。
+- 本仓库版本 0.5.1，安装包不再包含 APK / jar / adb。
+
+打包为 `LightsOut-0.5.1-win-x64`。

@@ -21,8 +21,7 @@ public sealed partial class MainWindow
         var assets = Path.Combine(AppContext.BaseDirectory, "Assets");
         AppWindow.SetIcon(Path.Combine(assets, "LightsOut.ico"));
         TitleMark.Source = ReadBitmap(Path.Combine(assets, "Eclipse.png"));
-        TrailStar.Source = ReadBitmap(Path.Combine(assets, "LogoStar.png"));
-        SizeDiagram.MarkerSource = TrailStar.Source;
+        SizeDiagram.MarkerSource = ReadBitmap(Path.Combine(assets, "LogoStar.png"));
 
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
@@ -37,7 +36,6 @@ public sealed partial class MainWindow
             bar.ButtonPressedBackgroundColor = Color.FromArgb(255, 64, 58, 54);
             bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = bar.ButtonForegroundColor;
         }
-        ConfigureTrail();
         // A cold launch can spend several seconds waiting for a game window.
         // Acknowledge the click here without starting the game's perimeter animation early.
         const string disabledFill = "AccentButtonBackgroundDisabled";
@@ -51,7 +49,6 @@ public sealed partial class MainWindow
         ConsoleRoot.SizeChanged += (_, e) =>
         {
             Wordmark.Visibility = e.NewSize.Width < 530 ? Visibility.Collapsed : Visibility.Visible;
-            FlightMark.Visibility = e.NewSize.Height < 590 ? Visibility.Collapsed : Visibility.Visible;
             // 只随主窗口调整上限，切换分类时由列表吸收行数和说明文字的高度差。
             SizeOptions.MaxHeight = Math.Max(190, e.NewSize.Height - 96);
             SizeOptions.MaxWidth = Math.Max(280, e.NewSize.Width - 60);
@@ -81,7 +78,7 @@ public sealed partial class MainWindow
         // Let the list finish its selection event before closing the picker.
         Presets.ItemClick += (_, _) => DispatcherQueue.TryEnqueue(() => SizeFlyout.Hide());
         ConsoleRoot.Loaded += ConsoleLoaded;
-        Closed += (_, _) => { arrival?.Stop(); sectionMotion?.Stop(); };
+        Closed += (_, _) => arrival?.Stop();
     }
 
     private void ShowGamePicker(bool firstLaunch)
@@ -117,7 +114,6 @@ public sealed partial class MainWindow
         ScaleWorkspace.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateDiagram());
         GameArea.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) => UpdateDiagram());
         UpdateDiagram();
-        RevealWhenShown(MonitorHost);
         RevealWhenShown(ScaleWorkspace);
         RevealWhenShown(WallpaperNotice, WallpaperPanel);
         RevealWhenShown(LaunchDecision, DecisionPanel);
