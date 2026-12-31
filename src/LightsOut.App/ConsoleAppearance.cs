@@ -2,6 +2,7 @@ using LightsOut.Core;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Animation;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -37,6 +38,16 @@ public sealed partial class MainWindow
             bar.ButtonHoverForegroundColor = bar.ButtonPressedForegroundColor = bar.ButtonForegroundColor;
         }
         ConfigureTrail();
+        // A cold launch can spend several seconds waiting for a game window.
+        // Acknowledge the click here without starting the game's perimeter animation early.
+        const string disabledFill = "AccentButtonBackgroundDisabled";
+        var background = (SolidColorBrush)ApplyButton.Resources[disabledFill];
+        var launchSweep = new SpectrumBrush(ElementCompositionPreview.GetElementVisual(ApplyButton).Compositor, background.Color);
+        ApplyButton.Resources[disabledFill] = launchSweep;
+        CancelGameWait.RegisterPropertyChangedCallback(UIElement.VisibilityProperty, (_, _) =>
+        {
+            if (CancelGameWait.Visibility == Visibility.Visible && systemUi.AnimationsEnabled) launchSweep.Play();
+        });
         ConsoleRoot.SizeChanged += (_, e) =>
         {
             Wordmark.Visibility = e.NewSize.Width < 530 ? Visibility.Collapsed : Visibility.Visible;

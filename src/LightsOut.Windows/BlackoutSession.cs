@@ -201,7 +201,7 @@ public sealed partial class BlackoutSession : IDisposable
                 case ChangePause: if (activated && !shrink) { paused = !paused; Reconcile(); } break;
                 case 0x312: // WM_HOTKEY
                     if (wp == 1 && seenForeground && displayVerified && !paused && !locked && !suspended)
-                        motion.Play(reverse: true);
+                        motion.PlayRestore();
                     if (wp == 1) End("已使用紧急恢复键");
                     else if (wp == 2 && !shrink) Post(ChangePause);
                     else if (wp == 3 && unlockShortcutRegistered && activated) ToggleMenuUnlock();
@@ -293,8 +293,6 @@ public sealed partial class BlackoutSession : IDisposable
             return;
         }
         surface.Show(record.Display.Bounds, record.Layout.ClientArea, true);
-        if (!seenForeground) motion.Play(reverse: false);
-        else motion.Restack();
         seenForeground = true;
         if (!managingTaskbar || taskbarChanged)
         {
@@ -303,6 +301,7 @@ public sealed partial class BlackoutSession : IDisposable
             TaskbarVisibility.HideOnGameMonitor(record, shellPid);
         }
         ApplyInput();
+        motion.ShowForeground();
         state = record.UseThumbnail ? "关灯中 · 原画面缩放" : menuUnlocked ? "关灯中 · 鼠标解锁中" : "关灯中";
     }
 
@@ -315,7 +314,7 @@ public sealed partial class BlackoutSession : IDisposable
 
     private void ReleaseForeground()
     {
-        motion.CancelEntrance();
+        motion.LeaveForeground();
         SetUnlockShortcut(false);
         try
         {

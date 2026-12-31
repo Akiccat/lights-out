@@ -2,6 +2,8 @@ using System.Numerics;
 using LightsOut.App.MonitorTools;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
@@ -21,11 +23,57 @@ public sealed partial class MonitorPanel
     private static readonly string[] ColorFields =
         ["picture_color_temperature", "tv_picture_video_color_space", "picture_saturation", "picture_hue"];
 
+    // Fields can be omitted by the device, so match by name, never by index.
+    private readonly Dictionary<string, Func<FrameworkElement?>> pendingValues = [];
+    private Func<string, Border>? loadingSlider;
+    private Action? showPictureTail;
+
     private void ClearPlaceholders()
     {
+        pendingValues.Clear();
+        loadingSlider = null;
+        showPictureTail = null;
         LoadingRows.Visibility = Visibility.Collapsed;
         LoadingRows.Children.Clear();
         LoadingRows.Margin = new Thickness(0);
+    }
+
+    // Custom temperature is known only after the first read. Reserve its three
+    // rows during the second read, without showing RGB on other temperature modes.
+    private async Task ShowGainsAsync(Func<Task<Dictionary<string, int>>> read)
+    {
+        var host = sectionHost!;
+        var group = new StackPanel { Spacing = host.Spacing };
+        var pending = new StackPanel { Spacing = host.Spacing, IsHitTestVisible = false };
+        AutomationProperties.SetAccessibilityView(pending, AccessibilityView.Raw);
+        if (loadingSlider != null)
+            foreach (var gain in PictureSettings.ColorGain) pending.Children.Add(loadingSlider(gain.Label));
+        group.Children.Add(pending);
+        host.Children.Add(group);
+        // Fade the container once. A fast reply can replace the bars mid-fade
+        // without restarting the entrance or flashing fully opaque labels.
+        if (systemUi.AnimationsEnabled)
+        {
+            var visual = ElementCompositionPreview.GetElementVisual(group);
+            var fade = visual.Compositor.CreateScalarKeyFrameAnimation();
+            fade.Duration = TimeSpan.FromMilliseconds(260);
+            fade.InsertKeyFrame(0, 0);
+            fade.InsertKeyFrame(1, 1, visual.Compositor.CreateCubicBezierEasingFunction(new(.3f, 0), new(.3f, 1)));
+            visual.StartAnimation("Opacity", fade);
+        }
+        try
+        {
+            var gains = await read();
+            sectionHost = group;
+            foreach (var field in PictureSettings.ColorGain)
+                if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
+        }
+        finally
+        {
+            sectionHost = host;
+            group.Children.Remove(pending);
+            if (group.Children.Count == 0) host.Children.Remove(group);
+        }
     }
 
     // Real controls are appended to ToolsList in order. Remove only the part
@@ -37,10 +85,94 @@ public sealed partial class MonitorPanel
         {
             if (rows[i] is not FrameworkElement { Tag: string key } ||
                 (key != title && !title.StartsWith(key + " · ", StringComparison.Ordinal))) continue;
+            if (key == "色彩" && showPictureTail is { } append)
+            {
+                showPictureTail = null;
+                append();
+            }
             for (int j = 0; j <= i; j++) rows.RemoveAt(0);
             if (rows.Count == 0) ClearPlaceholders();
             else LoadingRows.Margin = new Thickness(0, ToolsList.Spacing, 0, 0);
             return;
+        }
+    }
+
+    // Keep the editor in its normal cell and let input pass through the fade.
+    private static void RevealValue(Grid row, FrameworkElement editor, FrameworkElement bar, int delay)
+    {
+        bar.IsHitTestVisible = false;
+        AutomationProperties.SetAccessibilityView(bar, AccessibilityView.Raw);
+        // Underlay the editor so its opacity isn't multiplied by the outgoing
+        // bar. Hide it before the first layout pass, including a slow first frame.
+        row.Children.Insert(row.Children.IndexOf(editor), bar);
+        var live = ElementCompositionPreview.GetElementVisual(editor);
+        live.Opacity = 0;
+        row.Loaded += Start;
+
+        void Start(object sender, RoutedEventArgs args)
+        {
+            row.Loaded -= Start;
+            var shimmer = ElementCompositionPreview.GetElementVisual(bar);
+            var compositor = live.Compositor;
+            var layer = compositor.CreateContainerVisual();
+            var shadows = new List<DropShadow>();
+            // Use the rendered glyphs, including the selected item in a picker
+            // and the individual digits in the readout. Leave the slider alone.
+            void AddInk(DependencyObject node)
+            {
+                if (node is Slider or IconElement or UIElement { Visibility: Visibility.Collapsed }) return;
+                if (node is TextBlock text)
+                {
+                    if (text.ActualWidth <= 0 || text.ActualHeight <= 0 || string.IsNullOrWhiteSpace(text.Text)
+                        || text.Foreground is not SolidColorBrush ink) return;
+                    var at = text.TransformToVisual(row).TransformPoint(default);
+                    var shadow = compositor.CreateDropShadow();
+                    shadow.Color = ink.Color;
+                    shadow.Mask = text.GetAlphaMask();
+                    var glyph = compositor.CreateSpriteVisual();
+                    glyph.Size = new Vector2((float)text.ActualWidth, (float)text.ActualHeight);
+                    glyph.Offset = new Vector3((float)at.X, (float)at.Y, 0);
+                    glyph.Shadow = shadow;
+                    layer.Children.InsertAtTop(glyph);
+                    shadows.Add(shadow);
+                    return;
+                }
+                int count = VisualTreeHelper.GetChildrenCount(node);
+                for (int i = 0; i < count; i++) AddInk(VisualTreeHelper.GetChild(node, i));
+            }
+            AddInk(editor);
+            ElementCompositionPreview.SetElementChildVisual(row, layer);
+
+            // One continuous ease through the handoff. The soft glyphs peak
+            // while the spectrum is still visible and settle behind the ink.
+            var dissolve = compositor.CreateCubicBezierEasingFunction(new(.39f, 0), new(.32f, 1));
+            var focus = compositor.CreateCubicBezierEasingFunction(new(.27f, 0), new(.25f, 1));
+            ScalarKeyFrameAnimation Tween(float from, float to, CompositionEasingFunction easing)
+            {
+                var animation = compositor.CreateScalarKeyFrameAnimation();
+                animation.Duration = TimeSpan.FromMilliseconds(560);
+                animation.DelayTime = TimeSpan.FromMilliseconds(delay);
+                animation.DelayBehavior = AnimationDelayBehavior.SetInitialValueBeforeDelay;
+                animation.InsertKeyFrame(0, from);
+                animation.InsertKeyFrame(1, to, easing);
+                return animation;
+            }
+
+            var glow = Tween(0, 0, dissolve);
+            glow.InsertKeyFrame(.35f, .84f, focus);
+            var blur = Tween(10, 0, focus);
+            var batch = compositor.CreateScopedBatch(CompositionBatchTypes.Animation);
+            shimmer.StartAnimation("Opacity", Tween(1, 0, dissolve));
+            live.StartAnimation("Opacity", Tween(0, 1, dissolve));
+            layer.StartAnimation("Opacity", glow);
+            foreach (var shadow in shadows) shadow.StartAnimation("BlurRadius", blur);
+            batch.Completed += (_, _) =>
+            {
+                live.Opacity = 1;
+                ElementCompositionPreview.SetElementChildVisual(row, null);
+                row.Children.Remove(bar);
+            };
+            batch.End();
         }
     }
 
@@ -67,15 +199,36 @@ public sealed partial class MonitorPanel
             LoadingRows.Children.Add(element);
         }
 
-        Border SliderRow(string title)
+        Border ValueRow(string title, Func<FrameworkElement> shape, bool reading = false, bool picker = false)
+        {
+            var value = shape();
+            bool shown = false;
+            value.Loaded += (_, _) => shown = true;
+            // A detached section can still own its XAML children. Reuse the
+            // brush and layout without reparenting anything from that tree.
+            pendingValues[title] = () =>
+            {
+                if (!shown) return null;
+                var overlay = shape();
+                overlay.Width = value.Width;
+                overlay.HorizontalAlignment = value.HorizontalAlignment;
+                Grid.SetColumn(overlay, Grid.GetColumn(value));
+                Grid.SetColumnSpan(overlay, Grid.GetColumnSpan(value));
+                Grid.SetRow(overlay, Grid.GetRow(value));
+                return overlay;
+            };
+            return CreateRow(title, value, reading, picker);
+        }
+
+        Border SliderRow(string title) => ValueRow(title, () =>
         {
             var value = Bar(14, 30);
             value.HorizontalAlignment = HorizontalAlignment.Right;
-            return CreateRow(title, SliderLayout(Bar((double)PageRoot.Resources["SliderTrackThemeHeight"]), value));
-        }
+            return SliderLayout(Bar((double)PageRoot.Resources["SliderTrackThemeHeight"]), value);
+        });
 
         Border Field(PictureControl field) => field.Choices == null
-            ? SliderRow(field.Label) : CreateRow(field.Label, Bar(32), picker: true);
+            ? SliderRow(field.Label) : ValueRow(field.Label, () => Bar(32), picker: true);
 
         void Group(string title, params string[] keys)
         {
@@ -94,7 +247,7 @@ public sealed partial class MonitorPanel
             Pending(title, group);
         }
 
-        void Reading(string title, int width) => Pending(title, CreateRow(title, Bar(14, width), reading: true));
+        void Reading(string title, int width) => Pending(title, ValueRow(title, () => Bar(14, width), reading: true));
 
         void Keys(string title, int count)
         {
@@ -110,12 +263,17 @@ public sealed partial class MonitorPanel
         switch (CurrentSection)
         {
             case MonitorSection.Picture:
+                loadingSlider = SliderRow;
                 Group("画面与亮度", BrightnessFields);
                 Group("色彩", ColorFields);
-                Group("运动与响应", "picture_dynamic_definition", PictureSettings.Response.Key,
-                    PictureSettings.Memc, PictureSettings.Mode320.Key, PictureSettings.FreeSync.Key);
-                // The last action follows a separate firmware read. HDR itself is optional.
-                Pending("恢复当前模式默认值", Bar(34));
+                // Wait until the optional RGB rows have a known location so
+                // the next section doesn't appear and then jump down three rows.
+                showPictureTail = () =>
+                {
+                    Group("运动与响应", "picture_dynamic_definition", PictureSettings.Response.Key,
+                        PictureSettings.Memc, PictureSettings.Mode320.Key, PictureSettings.FreeSync.Key);
+                    Pending("恢复当前模式默认值", Bar(34));
+                };
                 break;
             case MonitorSection.Connection:
                 Reading("安装状态", 66);
@@ -143,7 +301,7 @@ public sealed partial class MonitorPanel
                 Reading("当前界面尺寸", 150);
                 Pending("ADB 保活", CreateHeading("ADB 保活", false));
                 Reading("保活", 84);
-                Pending("检测间隔（秒）", CreateRow("检测间隔（秒）", Bar(32), picker: true));
+                Pending("检测间隔（秒）", ValueRow("检测间隔（秒）", () => Bar(32), picker: true));
                 Reading("当前状态", 96);
                 Reading("开机与自愈", 148);
                 Reading("恢复能力", 128);

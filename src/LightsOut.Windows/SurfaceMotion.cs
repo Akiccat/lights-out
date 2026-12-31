@@ -9,24 +9,45 @@ namespace LightsOut.Windows;
 internal sealed class SurfaceMotion(SessionRecord session)
 {
     private readonly nint game = (nint)session.Original.Identity.Handle;
-    private volatile bool entranceCancelled;
+    private readonly string tag = session.WindowTag;
+    private bool entranceRequested;
+    private volatile bool foregroundReady;
     private int restack;
 
-    internal void Restack() => Interlocked.Exchange(ref restack, 1);
-    internal void CancelEntrance() => entranceCancelled = true;
-
-    internal void Play(bool reverse)
+    // Called on the session's message thread after the cover has been positioned.
+    // Repeated foreground notifications can resume a pending entrance, never start a second one.
+    internal void ShowForeground()
     {
-        entranceCancelled = reverse;
+        Interlocked.Exchange(ref restack, 1);
+        foregroundReady = true;
+        if (entranceRequested) return;
+        entranceRequested = true;
+        Play(reverse: false);
+    }
+
+    internal void LeaveForeground() => foregroundReady = false;
+
+    internal void PlayRestore()
+    {
+        LeaveForeground();
+        Play(reverse: true);
+    }
+
+    private void Play(bool reverse)
+    {
         try
         {
             const uint getClientAreaAnimation = 0x1042;
-            if (!IsForeground() || !SystemParametersInfoW(getClientAreaAnimation, 0, out int enabled, 0) || enabled == 0)
+            if (!SystemParametersInfoW(getClientAreaAnimation, 0, out int enabled, 0) || enabled == 0)
                 return;
             var clock = Stopwatch.StartNew();
             var worker = new Thread(() =>
             {
-                try { Sweep(clock, reverse); }
+                try
+                {
+                    if (reverse) Restore(clock);
+                    else Enter(clock);
+                }
                 catch (Exception) { /* The visual can disappear without interrupting the session. */ }
             }) { Name = "LightsOut ribbons", IsBackground = !reverse };
             worker.Start();
@@ -40,100 +61,104 @@ internal sealed class SurfaceMotion(SessionRecord session)
         pid == session.Original.Identity.ProcessId &&
         NativeMethods.IsWindowVisible(game) && !NativeMethods.IsIconic(game);
 
-    private void Sweep(Stopwatch clock, bool reverse)
+    private bool ReadyForEntrance(PixelRect expected)
     {
-        var tag = session.WindowTag;
+        const int cloakedAttribute = 14;
+        if (!foregroundReady || !IsForeground() || NativeMethods.GetProp(game, tag) != 1) return false;
+        if (NativeMethods.DwmGetWindowAttribute(game, cloakedAttribute, out var cloaked, sizeof(int)) == 0 && cloaked != 0)
+            return false;
+        // ClientToScreen can fail while the engine is switching display modes.
+        try { return DesktopCatalog.ClientArea(game) == expected; }
+        catch (System.ComponentModel.Win32Exception) { return false; }
+    }
+
+    private void Enter(Stopwatch startup)
+    {
+        // A freshly launched game can take focus before DWM has finished its first
+        // composition, then briefly lose it again. Only the visual worker waits.
+        var expected = WindowController.ExpectedClientArea(session);
+        const int windowMs = 3000;
+        int attempts = 0;
+        while (attempts < 3 && startup.ElapsedMilliseconds < windowMs && NativeMethods.GetProp(game, tag) == 1)
+        {
+            if (ReadyForEntrance(expected) && DwmFlush() >= 0 && ReadyForEntrance(expected))
+            {
+                attempts++;
+                if (startup.ElapsedMilliseconds >= windowMs || Sweep(expected, reverse: false)) return;
+            }
+            Thread.Sleep(50);
+        }
+    }
+
+    private void Restore(Stopwatch clock)
+    {
         // The normal restore path removes the tag after reading back the window.
         // Don't paint over the previous layout or hold up input release while waiting.
-        if (reverse)
+        while (NativeMethods.GetProp(game, tag) != 0)
         {
-            while (NativeMethods.GetProp(game, tag) != 0)
-            {
-                if (!IsForeground() || clock.ElapsedMilliseconds > 750) return;
-                Thread.Sleep(12);
-            }
+            if (!IsForeground() || clock.ElapsedMilliseconds > 750) return;
+            Thread.Sleep(12);
         }
-        if (!IsForeground() || (!reverse && entranceCancelled)) return;
-        if (DwmFlush() < 0) return;
-        var client = DesktopCatalog.ClientArea(game);
+        if (IsForeground() && DwmFlush() >= 0 && IsForeground())
+            Sweep(DesktopCatalog.ClientArea(game), reverse: true);
+    }
+
+    // False means the handoff was interrupted before a visible sweep could start.
+    private bool Sweep(PixelRect client, bool reverse)
+    {
         // A DWM thumbnail and its input window have different bounds.
         var area = reverse ? client : session.Layout.ClientArea;
-        if (!reverse && (clock.ElapsedMilliseconds > 140 || client != WindowController.ExpectedClientArea(session)))
-            return;
-        if (area.Width < 100 || area.Height < 100 || area.Width > 16384 || area.Height > 16384) return;
+        if (area.Width < 100 || area.Height < 100 || area.Width > 16384 || area.Height > 16384) return true;
 
-        var bands = new RibbonFrame(area.Width, area.Height);
-        int depth = bands.Depth;
-        using var top = new Edge(area.X, area.Y, area.Width, depth);
-        using var bottom = new Edge(area.X, area.Bottom - depth, area.Width, depth);
-        using var left = new Edge(area.X, area.Y + depth, depth, area.Height - 2 * depth);
-        using var right = new Edge(area.Right - depth, area.Y + depth, depth, area.Height - 2 * depth);
+        var bands = new RibbonFrame(area, session.Display.Bounds);
+        using var top = new Edge(bands.Top);
+        using var bottom = new Edge(bands.Bottom);
+        using var left = new Edge(bands.Left);
+        using var right = new Edge(bands.Right);
         var edges = new[] { top, bottom, left, right };
-        if (edges.Any(edge => !edge.Ready)) return;
+        if (edges.Any(edge => !edge.Ready)) return false;
 
-        Restack();
-        clock.Restart();
-        double duration = reverse ? 440 : 600;
-        while (IsForeground() && (reverse || !entranceCancelled))
+        Interlocked.Exchange(ref restack, 1);
+        var clock = Stopwatch.StartNew();
+        double duration = reverse ? RibbonFrame.ExitMs : RibbonFrame.EnterMs;
+        double elapsed = 0, previous = 0;
+        bool presented = false;
+        while (elapsed < duration && clock.ElapsedMilliseconds < duration + 900)
         {
-            double t = clock.Elapsed.TotalMilliseconds / duration;
-            if (t >= 1 || (NativeMethods.GetProp(game, tag) != 0) == reverse ||
-                DesktopCatalog.ClientArea(game) != client) break;
+            if (reverse)
+            {
+                if (!IsForeground() || NativeMethods.GetProp(game, tag) != 0 || DesktopCatalog.ClientArea(game) != client) break;
+            }
+            else if (!ReadyForEntrance(client)) break;
+            double t = elapsed / duration;
             bands.SetPhase(reverse ? 1 - t : t);
             bool raise = Interlocked.Exchange(ref restack, 0) != 0;
             foreach (var edge in edges)
             {
-                bands.Draw(edge.Pixels, edge.X - area.X, edge.Y - area.Y, edge.Width, edge.Height);
-                if (!edge.Present(raise)) return;
+                bands.Draw(edge.Bounds, edge.Pixels);
+                if (!edge.Present(raise)) return presented;
             }
             if (DwmFlush() < 0) break;
+            // Don't let a single slow startup frame consume the whole animation.
+            if (elapsed >= 100 && foregroundReady) presented = true;
+            double now = clock.Elapsed.TotalMilliseconds;
+            elapsed = reverse ? now : elapsed + Math.Min(now - previous, 75);
+            previous = now;
         }
-    }
-
-    // One distance coordinate shared by both halves of the perimeter.
-    // Angled tips travel up from the lower centre and meet above the picture.
-    private sealed class RibbonFrame(int width, int height)
-    {
-        private static readonly int[] Colors = [0x932E22, 0xE49D41, 0x93B29A];
-        private readonly int stripe = Math.Clamp(Math.Min(width, height) / 148, 3, 16);
-        internal int Depth => stripe * Colors.Length;
-        private int head, tail;
-
-        internal void SetPhase(double t)
-        {
-            double travel = width * .5 + height;
-            double p = .32 * t + .68 * t * t * (3 - 2 * t);
-            head = (int)((travel * 1.39 + 2 * Depth) * p + .024 * travel);
-            tail = head - (int)(.39 * travel);
-        }
-
-        internal void Draw(int[] pixels, int x0, int y0, int w, int h)
-        {
-            int index = 0;
-            for (int y = y0; y < y0 + h; y++)
-            {
-                int vertical = Math.Min(y, height - 1 - y);
-                for (int x = x0; x < x0 + w; x++)
-                {
-                    int inset = Math.Min(vertical, Math.Min(x, width - 1 - x));
-                    int s = Math.Abs(x - width / 2) + height - 1 - y + inset * 2;
-                    pixels[index++] = s >= tail && s <= head
-                        ? unchecked((int)0xFF000000) | Colors[inset / stripe] : 0;
-                }
-            }
-        }
+        return presented;
     }
 
     private sealed class Edge : IDisposable
     {
-        internal readonly int X, Y, Width, Height;
+        internal readonly PixelRect Bounds;
         internal readonly int[] Pixels;
         private readonly nint window, dc, bitmap, previous, buffer;
         internal bool Ready => window != 0 && dc != 0 && bitmap != 0 && previous != 0 && buffer != 0;
 
-        internal Edge(int x, int y, int width, int height)
+        internal Edge(PixelRect bounds)
         {
-            X = x; Y = y; Width = width; Height = height;
+            Bounds = bounds;
+            var (x, y, width, height) = bounds;
             Pixels = new int[width * height];
             // LAYERED | TRANSPARENT | NOACTIVATE | TOOLWINDOW
             window = OverlayNative.CreateWindowEx(0x080800A0, "Static", "", NativeMethods.WsPopup,
@@ -151,12 +176,12 @@ internal sealed class SurfaceMotion(SessionRecord session)
         {
             Marshal.Copy(Pixels, 0, buffer, Pixels.Length);
             var origin = new NativeMethods.Point();
-            var position = new NativeMethods.Point { X = X, Y = Y };
-            var size = new NativeMethods.Point { X = Width, Y = Height };
+            var position = new NativeMethods.Point { X = Bounds.X, Y = Bounds.Y };
+            var size = new NativeMethods.Point { X = Bounds.Width, Y = Bounds.Height };
             uint blend = 0x01FF0000; // AC_SRC_OVER, 255, AC_SRC_ALPHA
             if (!UpdateLayeredWindow(window, 0, ref position, ref size, dc, ref origin, 0, ref blend, 2)) return false;
             if (!raise) return true;
-            return NativeMethods.SetWindowPos(window, -1, X, Y, Width, Height,
+            return NativeMethods.SetWindowPos(window, -1, Bounds.X, Bounds.Y, Bounds.Width, Bounds.Height,
                 NativeMethods.SwpNoActivate | NativeMethods.SwpNoOwnerZOrder | 0x40);
         }
 

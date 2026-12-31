@@ -150,7 +150,19 @@
                             <Button Grid.Column="1" Content="检测组件" Click="Refresh_Click" VerticalAlignment="Center"/>
                         </Grid>
                         <StackPanel>
-                            <StackPanel x:Name="ToolsList" Spacing="10"/>
+                            <StackPanel x:Name="ToolsList" Spacing="10">
+                                <!-- Keep the instrument colours while other settings are
+                                     loading. Readiness is indicated by the row opacity. -->
+                                <StackPanel.Resources>
+                                    <StaticResource x:Key="SliderTrackFillDisabled" ResourceKey="SliderTrackFill"/>
+                                    <StaticResource x:Key="SliderTrackValueFillDisabled" ResourceKey="SliderTrackValueFill"/>
+                                    <StaticResource x:Key="SliderThumbBackgroundDisabled" ResourceKey="SliderThumbBackground"/>
+                                    <StaticResource x:Key="ComboBoxBackgroundDisabled" ResourceKey="ComboBoxBackground"/>
+                                    <StaticResource x:Key="ComboBoxBorderBrushDisabled" ResourceKey="ComboBoxBorderBrush"/>
+                                    <StaticResource x:Key="ComboBoxForegroundDisabled" ResourceKey="ComboBoxForeground"/>
+                                    <StaticResource x:Key="ComboBoxDropDownGlyphForegroundDisabled" ResourceKey="ComboBoxDropDownGlyphForeground"/>
+                                </StackPanel.Resources>
+                            </StackPanel>
                             <StackPanel x:Name="LoadingRows" Spacing="10" Visibility="Collapsed"
                                         IsHitTestVisible="False" AutomationProperties.AccessibilityView="Raw"/>
                         </StackPanel>

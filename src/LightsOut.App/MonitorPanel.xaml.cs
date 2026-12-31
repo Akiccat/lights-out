@@ -466,8 +466,19 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
 
     private void ControlRow(string title, FrameworkElement control)
     {
+        pendingValues.Remove(title, out var placeholder);
         if (sectionHost == null) RevealThrough(title);
-        Add(CreateRow(title, control, control is TextBlock, control is ComboBox or NumberBox));
+        var row = CreateRow(title, control, control is TextBlock, control is ComboBox or NumberBox);
+        Control? input = control is ComboBox picker ? picker : (control as Grid)?.Children.OfType<Slider>().FirstOrDefault();
+        if (input != null)
+        {
+            if (systemUi.AnimationsEnabled)
+                row.OpacityTransition = new ScalarTransition { Duration = TimeSpan.FromMilliseconds(220) };
+            input.IsEnabledChanged += (_, _) => row.Opacity = input.IsEnabled ? 1 : .72;
+        }
+        if (systemUi.AnimationsEnabled && placeholder?.Invoke() is { } bar)
+            RevealValue((Grid)row.Child, control, bar, Math.Min(sectionHost?.Children.Count ?? 0, 6) * 10);
+        Add(row);
     }
 
     private static Border CreateRow(string title, FrameworkElement control, bool reading = false, bool picker = false)
@@ -558,6 +569,7 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
             HorizontalAlignment = HorizontalAlignment.Stretch,
             HorizontalContentAlignment = HorizontalAlignment.Stretch
         };
+        header.Resources["ButtonBackgroundDisabled"] = header.Background;
         AutomationProperties.SetName(header, title + " 分组");
         header.Click += (_, _) =>
         {
@@ -657,15 +669,16 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         return editor;
     }
 
-    private void Range(string title, int min, int max, int current, Func<int, Task> apply, int step = 1)
+    private void Range(string title, int min, int max, int current, Func<int, Task> apply, bool fineTune = false)
     {
-        var slider = new Slider { Minimum = min, Maximum = max, Value = current, StepFrequency = step,
+        var slider = new Slider { Minimum = min, Maximum = max, Value = current, StepFrequency = 1,
             VerticalAlignment = VerticalAlignment.Center };
         AutomationProperties.SetName(slider, title);
         var valueLabel = NumberMotion.Readout(slider, systemUi);
-        int committed = current;
+        int committed = current, revision = 0;
         async Task CommitAsync()
         {
+            revision++;
             int target = (int)Math.Round(slider.Value);
             if (working || target == committed || !slider.IsLoaded) return;
             await WorkAsync(async () =>
@@ -683,6 +696,39 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                 or VirtualKey.Home or VirtualKey.End or VirtualKey.PageUp or VirtualKey.PageDown)
                 await CommitAsync();
         }), true);
+        if (fineTune)
+        {
+            // A 1000-unit gain range can have more values than the track has
+            // pixels. Keep single steps reachable without widening the row.
+            slider.SmallChange = slider.LargeChange = 1;
+            var readout = new Border
+            {
+                Child = valueLabel,
+                Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent)
+            };
+            ToolTipService.SetToolTip(readout, "在数字上滚动鼠标，每格微调 1");
+            const int wheelDelta = 120;
+            int remainder = 0;
+            readout.PointerWheelChanged += async (_, e) =>
+            {
+                var input = e.GetCurrentPoint(readout).Properties;
+                if (input.IsHorizontalMouseWheel || working) return;
+                e.Handled = true;
+                remainder += input.MouseWheelDelta;
+                int steps = remainder / wheelDelta;
+                remainder %= wheelDelta;
+                if (steps == 0) return;
+                int turn = ++revision;
+                double target = Math.Clamp(slider.Value + steps, min, max);
+                slider.Value = target;
+                // Show each tick now, commit only the last tick in a burst.
+                await Task.Delay(200);
+                if (turn != revision || slider.Value != target || !slider.IsLoaded || !panelVisible || disposed) return;
+                if (working) slider.Value = committed;
+                else await CommitAsync();
+            };
+            valueLabel = readout;
+        }
         ControlRow(title, SliderLayout(slider, valueLabel));
     }
 
@@ -804,9 +850,8 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
                     if (values.TryGetValue("picture_color_temperature", out var temperature) &&
                         temperature == PictureSettings.CustomTemperature)
                     {
-                        var gains = await ReadForPageAsync(ct => PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, ct));
-                        foreach (var field in PictureSettings.ColorGain)
-                            if (gains.TryGetValue(field.Key, out var gain)) Setting(field, gain);
+                        await ShowGainsAsync(() =>
+                            ReadForPageAsync(ct => PictureSettings.ReadAsync(adb, PictureSettings.ColorGain, ct)));
                     }
                 });
 
@@ -1088,8 +1133,9 @@ public sealed partial class MonitorPanel : UserControl, IDisposable
         }
         if (field.Choices == null)
         {
-            if (current is int value && field.Accepts(value)) Range(field.Label, field.Min, field.Max, value, Apply,
-                PictureSettings.ColorGain.Contains(field) ? 10 : 1);
+            if (current is int value && field.Accepts(value))
+                Range(field.Label, field.Min, field.Max, value, Apply,
+                    fineTune: field.Key is "picture_hue" or "picture_saturation" || PictureSettings.ColorGain.Contains(field));
             return;
         }
         var choice = new ComboBox { HorizontalAlignment = HorizontalAlignment.Stretch };
