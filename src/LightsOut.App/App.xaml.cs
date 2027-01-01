@@ -60,6 +60,21 @@ public partial class App : Application
         }), null, Timeout.Infinite, false);
         window.Closed += (_, _) => { listener.Unregister(null); activation.Dispose(); instance.Dispose(); window = null; };
         window.Activate();
+        _ = SettingsLauncher.RaiseAfterRestoreAsync(WinRT.Interop.WindowNative.GetWindowHandle(window),
+            () => WaitForDeactivationAsync(window));
+    }
+
+    private static Task WaitForDeactivationAsync(MainWindow owner)
+    {
+        var left = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnActivation(object sender, WindowActivatedEventArgs args)
+        {
+            if (args.WindowActivationState != WindowActivationState.Deactivated) return;
+            owner.Activated -= OnActivation;
+            left.TrySetResult();
+        }
+        owner.Activated += OnActivation;
+        return left.Task;
     }
 
     private static string? RunningWindowVersion()

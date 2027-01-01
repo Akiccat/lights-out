@@ -47,8 +47,8 @@ public sealed partial class MainWindow : Window
         ConfigureConsole();
         var dpi = DesktopCatalog.WindowDpi(WinRT.Interop.WindowNative.GetWindowHandle(this));
         var work = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var width = Math.Min(work.Width, (int)Math.Round(1176 * dpi / 96d));
-        var height = Math.Min(work.Height, (int)Math.Round(794 * dpi / 96d));
+        var width = Math.Min(work.Width, (int)Math.Round(1000 * dpi / 96d));
+        var height = Math.Min(work.Height, (int)Math.Round(592 * dpi / 96d));
         AppWindow.MoveAndResize(new RectInt32(work.X + (work.Width - width) / 2,
             work.Y + (work.Height - height) / 2, width, height));
         AppWindow.Closing += async (_, e) =>
@@ -134,18 +134,6 @@ public sealed partial class MainWindow : Window
             return warning;
         }
         catch (Exception) { return "设置文件无法读取，已使用默认布局。"; }
-    }
-
-    private void Adapt(bool narrow)
-    {
-        Grid.SetColumn(PreviewPane, narrow ? 0 : 1); Grid.SetRow(PreviewPane, narrow ? 1 : 0);
-        RightCol.Width = narrow ? new GridLength(0) : new GridLength(1.08, GridUnitType.Star);
-        Body.ColumnSpacing = narrow ? 0 : 54;
-        Body.RowSpacing = narrow ? 18 : 0;
-        Inputs.Spacing = narrow ? 18 : 26;
-        TargetPlate.Spacing = narrow ? 14 : 24;
-        PreviewPlate.Spacing = narrow ? 12 : 18;
-        PreviewPane.Margin = narrow ? new Thickness(0) : new Thickness(0, 5, 0, 0);
     }
 
     private void RefreshChoices()
@@ -581,12 +569,12 @@ public sealed partial class MainWindow : Window
             // 保留预设的鼠标偏好，仅在主动改变游戏窗口大小时应用。
             var result = await HostClient.ApplyAsync(game, monitor, layout, true,
                 profile.Clip && scaling == WindowScaling.DirectUnlock, scaling);
-            busy = false;
             if (result.Success)
             {
-                WindowController.BringToForeground(game.Identity.Handle);
+                await WindowController.FocusGameAsync(game.Identity, windowLifetime.Token);
                 await CloseAfterCleanupAsync(); return;
             }
+            busy = false;
             await ReadSessionAsync(result.Message);
         }
         catch (OperationCanceledException) { busy = false; await ReadSessionAsync(); }

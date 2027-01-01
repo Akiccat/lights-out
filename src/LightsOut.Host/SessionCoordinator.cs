@@ -8,7 +8,7 @@ namespace LightsOut.Host;
 
 internal static class SessionCoordinator
 {
-    internal static async Task<int> ApplyAsync(Func<WindowSnapshot> capture, DisplayInfo display, LayoutPlan layout,
+    internal static async Task<(int ExitCode, int RestoreGamePid)> ApplyAsync(Func<WindowSnapshot> capture, DisplayInfo display, LayoutPlan layout,
         bool blackout, bool shrink, bool clip, WindowScaling scaling, Action<OperationResult>? notify)
     {
         using var lease = SessionStore.Lock("host.lock");
@@ -195,7 +195,8 @@ internal static class SessionCoordinator
             guardianWriter?.Dispose();
             guardianReader?.Dispose();
         }
-        return applied && recovery is { Success: true } ? 0 : 1;
+        return (applied && recovery is { Success: true } ? 0 : 1,
+            overlay?.RestoredFromGame == true ? original.Identity.ProcessId : 0);
     }
 
     private static async Task ServeControlAsync(ActiveSession active, Action requestRestore,

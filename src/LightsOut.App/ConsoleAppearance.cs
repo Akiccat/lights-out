@@ -52,6 +52,8 @@ public sealed partial class MainWindow
             // 只随主窗口调整上限，切换分类时由列表吸收行数和说明文字的高度差。
             SizeOptions.MaxHeight = Math.Max(190, e.NewSize.Height - 96);
             SizeOptions.MaxWidth = Math.Max(280, e.NewSize.Width - 60);
+            DisplayOptions.MaxWidth = Math.Max(240, e.NewSize.Width - 60);
+            PositionOptions.MaxWidth = Math.Max(240, e.NewSize.Width - 60);
         };
         DecisionPanel.SizeChanged += (_, e) => LaunchActions.Orientation =
             e.NewSize.Width < 442 ? Orientation.Vertical : Orientation.Horizontal;
@@ -62,15 +64,7 @@ public sealed partial class MainWindow
             Grid.SetRow(SecondaryActions, stacked ? 1 : 0);
             CancelGameWait.Margin = PauseButton.Margin = stacked ? new Thickness(0, 8, 0, 0) : new Thickness(10, 0, 0, 0);
         };
-        ScaleWorkspace.SizeChanged += (_, e) =>
-        {
-            bool narrow = e.NewSize.Width < 790;
-            Adapt(narrow);
-            var top = Math.Max(32, (e.NewSize.Height - 400) / 2);
-            Body.Padding = narrow ? new Thickness(24, 18, 24, 20) : new Thickness(44, top, 44, 36);
-            // 单列布局时为表单和操作留出高度，预览保留可拖动的最小尺寸。
-            PreviewPane.MaxWidth = narrow ? Math.Clamp((e.NewSize.Height - 536) * 480 / 291, 284, 440) : 480;
-        };
+        ScaleWorkspace.SizeChanged += (_, e) => ArrangeWorkspace(e.NewSize.Width);
         SizeFlyout.Opened += (_, _) =>
         {
             if (Presets.SelectedItem is { } current) Presets.ScrollIntoView(current);
@@ -79,6 +73,34 @@ public sealed partial class MainWindow
         Presets.ItemClick += (_, _) => DispatcherQueue.TryEnqueue(() => SizeFlyout.Hide());
         ConsoleRoot.Loaded += ConsoleLoaded;
         Closed += (_, _) => arrival?.Stop();
+    }
+
+    private void ArrangeWorkspace(double width)
+    {
+        bool narrow = width < 760;
+        bool compact = width < 920;
+        // 让滚动内容始终占满视口，左右用相同的内边距限制工作区宽度。
+        double gutter = Math.Max(compact ? 24 : 48, (width - (narrow ? 464 : 892)) / 2);
+        Body.Padding = new Thickness(gutter, compact ? 22 : 32, gutter, compact ? 24 : 32);
+        Body.ColumnSpacing = narrow ? 0 : compact ? 32 : 52;
+        RightCol.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+
+        Grid.SetRow(ScalingChoice, narrow ? 1 : 0);
+        Grid.SetColumn(ScalingChoice, narrow ? 0 : 1);
+        ScalingChoice.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+        PageHeader.RowSpacing = narrow ? 10 : 0;
+        PageHeader.Margin = new Thickness(0, 0, 0, narrow ? 14 : 26);
+        Grid.SetColumn(Inputs, narrow ? 0 : 1);
+        Inputs.Spacing = compact ? 14 : 20;
+
+        // 单列时先选参数，再预览，操作按钮始终放在最后。
+        Grid.SetRow(PreviewPlate, narrow ? 2 : 1);
+        Grid.SetRowSpan(PreviewPlate, narrow ? 1 : 2);
+        PreviewPlate.Margin = narrow ? new Thickness(0, 22, 0, 0) : new Thickness(0);
+        Readout.Margin = new Thickness(0, narrow ? 12 : 22, 0, 0);
+        RequestSize.FontSize = compact ? 19 : 23;
+        Grid.SetColumn(CommandDeck, narrow ? 0 : 1);
+        Grid.SetRow(CommandDeck, narrow ? 3 : 2);
     }
 
     private void ShowGamePicker(bool firstLaunch)
@@ -121,9 +143,10 @@ public sealed partial class MainWindow
         if (!systemUi.AnimationsEnabled) return;
 
         arrival = new Storyboard();
-        Reveal(arrival, TargetPlate, 0);
+        Reveal(arrival, PageHeader, 0);
         Reveal(arrival, PreviewPlate, 35);
-        Reveal(arrival, SettingsPlate, 65);
+        Reveal(arrival, Inputs, 65);
+        Reveal(arrival, CommandDeck, 90);
         arrival.Begin();
     }
 

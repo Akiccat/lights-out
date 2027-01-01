@@ -10,7 +10,8 @@ public sealed partial class BlackoutSession : IDisposable
     public const string UnlockShortcut = "Ctrl+F9";
     private const uint ModControl = 0x0002, ModNoRepeat = 0x4000, VkF9 = 0x78, VkF10 = 0x79;
     private const uint Refresh = 0x8001, ChangePause = 0x8002, Shutdown = 0x8003;
-    private const nuint RetryTimer = 1, UnlockTimer = 2, StackTimer = 3;
+    private const nuint RetryTimer = 1, UnlockTimer = 2, StackTimer = 3, StartupTimer = 4;
+    private uint startupDelay = 90;
     private readonly SessionRecord record;
     private readonly bool shrink;
     private readonly bool limitCursor;
@@ -38,6 +39,7 @@ public sealed partial class BlackoutSession : IDisposable
     internal const uint ActivateSession = 0x8004;
     public string State => state;
     public bool Paused => paused;
+    public bool RestoredFromGame { get; private set; }
     public Task Ready => ready.Task;
 
     public BlackoutSession(SessionRecord record, bool shrink, bool limitCursor, string cursorFile, Action<string> stop,
@@ -196,13 +198,26 @@ public sealed partial class BlackoutSession : IDisposable
             if (handled) return 0;
             switch (msg)
             {
-                case ActivateSession: activated = true; Reconcile(); if (!stopping) activation.TrySetResult(); break;
+                case ActivateSession:
+                    activated = true;
+                    Reconcile();
+                    if (!stopping)
+                    {
+                        // 游戏已在前台时，启动器退出或窗口重新置顶未必产生新的前台事件。
+                        if (shrink) OverlayNative.SetTimer(receiver, StartupTimer, startupDelay, 0);
+                        activation.TrySetResult();
+                    }
+                    break;
                 case Refresh: Interlocked.Exchange(ref refreshQueued, 0); Reconcile(); break;
                 case ChangePause: if (activated && !shrink) { paused = !paused; Reconcile(); } break;
                 case 0x312: // WM_HOTKEY
-                    if (wp == 1 && seenForeground && displayVerified && !paused && !locked && !suspended)
-                        motion.PlayRestore();
-                    if (wp == 1) End("已使用紧急恢复键");
+                    if (wp == 1)
+                    {
+                        RestoredFromGame = OverlayNative.GetForegroundWindow() == (nint)record.Original.Identity.Handle;
+                        if (seenForeground && displayVerified && !paused && !locked && !suspended)
+                            motion.PlayRestore();
+                        End("已使用紧急恢复键");
+                    }
                     else if (wp == 2 && !shrink) Post(ChangePause);
                     else if (wp == 3 && unlockShortcutRegistered && activated) ToggleMenuUnlock();
                     break;
@@ -231,6 +246,14 @@ public sealed partial class BlackoutSession : IDisposable
                     OverlayNative.KillTimer(w, StackTimer);
                     Reconcile();
                     break;
+                case 0x113 when wp == StartupTimer:
+                    OverlayNative.KillTimer(w, StartupTimer);
+                    Reconcile();
+                    // 只在启动交接的前 2.8 秒内复查五次，随后完全由窗口事件驱动。
+                    startupDelay *= 2;
+                    if (!stopping && startupDelay <= 1440)
+                        OverlayNative.SetTimer(w, StartupTimer, startupDelay, 0);
+                    break;
                 default: return OverlayNative.DefWindowProc(w, msg, wp, lp);
             }
         }
@@ -245,8 +268,11 @@ public sealed partial class BlackoutSession : IDisposable
         if (!DesktopCatalog.Matches(record.Original.Identity) || NativeMethods.GetProp(hwnd, record.WindowTag) != 1)
         { End("原游戏窗口已关闭或重建"); return; }
         var foreground = OverlayNative.GetForegroundWindow() == hwnd;
+        // 按尺寸启动时，即使设置页尚未退场，也可先在游戏所在层铺好黑边。
+        // 获取焦点前不置顶、不隐藏任务栏，也不接管输入。
+        bool prepareBehindSettings = shrink && record.PositionOnly && !record.UseThumbnail;
         if (paused || locked || suspended || !NativeMethods.IsWindowVisible(hwnd)
-            || (!foreground && (!seenForeground ||
+            || (!foreground && ((!seenForeground && !prepareBehindSettings) ||
                 (NativeMethods.DwmGetWindowAttribute(hwnd, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0))))
         {
             Hide();
@@ -257,7 +283,7 @@ public sealed partial class BlackoutSession : IDisposable
         if (NativeMethods.IsIconic(hwnd) || (!foreground && BlackoutSurface.Topmost(hwnd)))
         {
             ReleaseForeground();
-            if (seenForeground) surface.ShowBackground(record.Display.Bounds);
+            if (seenForeground || prepareBehindSettings) surface.ShowBackground(record.Display.Bounds);
             state = "已切出游戏 · 保留黑底";
             return;
         }

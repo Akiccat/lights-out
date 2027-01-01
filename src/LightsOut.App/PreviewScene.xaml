@@ -21,6 +21,10 @@
 
         <Grid x:Name="Readout" ColumnDefinitions="*,1.5*,*" Margin="14,0,14,24">
             <Rectangle x:Name="LeftRule" Fill="{StaticResource ScaleInk}" Opacity=".75" Height="1" VerticalAlignment="Center"/>
+            <Grid x:Name="VerticalRules" Grid.Column="1" Width="1" VerticalAlignment="Center" RowDefinitions="*,44,*" Opacity=".75">
+                <Rectangle Fill="{StaticResource ScaleInk}"/>
+                <Rectangle Grid.Row="2" Fill="{StaticResource ScaleInk}"/>
+            </Grid>
             <Viewbox x:Name="ValueBox" Grid.Column="1" Margin="5,0" StretchDirection="DownOnly">
                 <TextBlock x:Name="Inches" FontFamily="Segoe UI Variable Display, Segoe UI" Foreground="{StaticResource InkBrush}"
                            FontWeight="Bold" FontSize="34" CharacterSpacing="-30" TextLineBounds="Tight" RenderTransformOrigin=".5,.5">
@@ -46,6 +50,29 @@
                 <Canvas>
                     <Canvas.RenderTransform><RotateTransform x:Name="Bearing" CenterX="104" CenterY="311"/></Canvas.RenderTransform>
                     <Image x:Name="Marker" Canvas.Left="94" Canvas.Top="1" Width="20" Height="20" RenderTransformOrigin=".5,.5">
+                        <Image.RenderTransform><ScaleTransform/></Image.RenderTransform>
+                    </Image>
+                </Canvas>
+            </Canvas>
+        </Viewbox>
+
+        <!-- A shorter arc on the right measures vertical travel. Its center of rotation
+             is to the right of the picture, so an upward move has a positive angle. -->
+        <Viewbox x:Name="VerticalScale" HorizontalAlignment="Right" VerticalAlignment="Center">
+            <Viewbox.RenderTransform><TranslateTransform/></Viewbox.RenderTransform>
+            <Canvas Width="26" Height="104">
+                <Path Stroke="{StaticResource ScaleInk}" StrokeThickness="1"
+                      Data="M17.34,5.65 A150,150 0 0 0 17.34,98.35"/>
+                <Path Stroke="{StaticResource ScaleInk}" StrokeThickness="3" StrokeDashArray=".32,2.25" StrokeDashOffset=".16"
+                      Data="M19.72,6.42 A147.5,147.5 0 0 0 19.72,97.58"/>
+                <Path Stroke="{StaticResource GraphiteBrush}" StrokeThickness="1.2"
+                      Data="M18.77,6.11 l5.23,1.7 M14.75,21.12 l5.38,1.14 M12.31,36.48 l5.47,.58 M11.5,52 h5.5 M12.31,67.52 l5.47,-.58 M14.75,82.88 l5.38,-1.14 M18.77,97.89 l5.23,-1.7"/>
+                <Path Stroke="{StaticResource BrickBrush}" StrokeThickness="2.4" Data="M11.85,28.53 A150,150 0 0 0 10.21,44.15"/>
+                <Path Stroke="{StaticResource AmberBrush}" StrokeThickness="2.4" Data="M10.21,44.15 A150,150 0 0 0 10.21,59.85"/>
+                <Path Stroke="{StaticResource SageBrush}" StrokeThickness="2.4" Data="M10.21,59.85 A150,150 0 0 0 11.85,75.47"/>
+                <Canvas>
+                    <Canvas.RenderTransform><RotateTransform x:Name="Elevation" CenterX="160" CenterY="52"/></Canvas.RenderTransform>
+                    <Image x:Name="VerticalMarker" Canvas.Left="1" Canvas.Top="43" Width="18" Height="18" RenderTransformOrigin=".5,.5">
                         <Image.RenderTransform><ScaleTransform/></Image.RenderTransform>
                     </Image>
                 </Canvas>

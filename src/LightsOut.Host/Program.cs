@@ -43,9 +43,7 @@ internal static class Program
             }
             try
             {
-                var code = await RunAsync(args[2..], Reply);
-                if (args.Contains("--shrink", StringComparer.Ordinal)) await ReopenSettingsAsync();
-                return code;
+                return await RunAsync(args[2..], Reply);
             }
             catch (Exception ex) { Reply(new(false, ex.Message)); return 1; }
         }
@@ -89,11 +87,13 @@ internal static class Program
                 var scaling = command.Has("position-only") ? WindowScaling.PositionOnly
                     : command.Has("thumbnail-only") ? WindowScaling.ThumbnailOnly
                     : command.Has("direct-unlock") ? WindowScaling.DirectUnlock : WindowScaling.Auto;
-                return await SessionCoordinator.ApplyAsync(
+                var (code, restoreGamePid) = await SessionCoordinator.ApplyAsync(
                     () => WindowController.Capture(command.Handle(), command.Integer("pid"), command.Has("started") ? command.Long("started") : null),
                     target, plan, command.Has("blackout") || command.Has("shrink") || command.Has("clip") ||
                         scaling is WindowScaling.DirectUnlock or WindowScaling.ThumbnailOnly,
                     command.Has("shrink"), command.Has("clip"), scaling, notify);
+                if (notify != null && command.Has("shrink")) await ReopenSettingsAsync(restoreGamePid);
+                return code;
             case "restore":
                 return await SessionCoordinator.RequestRestoreAsync();
             case "recover":
@@ -119,12 +119,12 @@ internal static class Program
     /// 精简会话由设置界面发起，应用成功后设置界面会退场。会话结束后把界面叫回来，
     /// 否则按完 Ctrl+F10 就只剩一个空桌面，必须手动重新启动程序。
     /// </summary>
-    private static async Task ReopenSettingsAsync()
+    private static async Task ReopenSettingsAsync(int restoreGamePid)
     {
         // 设置界面发现仍是精简会话会直接退出，所以等恢复组件把活动会话记录清掉再启动。
         for (var attempt = 0; attempt < 25 && File.Exists(SessionStore.ActivePath); attempt++)
             await Task.Delay(200);
-        SettingsLauncher.Open();
+        SettingsLauncher.Open(restoreGamePid);
     }
 
     private const string Help = $"""

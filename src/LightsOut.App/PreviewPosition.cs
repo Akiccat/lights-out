@@ -26,8 +26,10 @@ public sealed partial class MainWindow
         Canvas.SetLeft(GameArea, left * scale);
         Canvas.SetTop(GameArea, top * scale);
         var cm = plan.EstimatedWidthCm / area.Width;
-        var travel = bounds.Width - area.Width;
-        SizeDiagram.SetPosition(travel > 0 ? (double)left / travel : .5);
+        var travelX = bounds.Width - area.Width;
+        var travelY = bounds.Height - area.Height;
+        SizeDiagram.SetPosition(travelX > 0 ? (double)left / travelX : .5,
+            travelY > 0 ? (double)top / travelY : .5);
         BlackMargins.Text = $"黑边（cm）  上 {top * cm:0.#}  ·  下 {(bounds.Bottom - area.Bottom) * cm:0.#}" +
             $"  ·  左 {left * cm:0.#}  ·  右 {(bounds.Right - area.Right) * cm:0.#}";
         PositionSummary.Text = freePosition.HasValue ? "自由位置" : PositionNames[(int)alignment];

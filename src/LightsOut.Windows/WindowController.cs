@@ -70,14 +70,24 @@ public static class WindowController
         return original.Width == screen.Width && original.Height == screen.Height ? screen : original;
     }
 
-    /// <summary>
-    /// 应用成功后设置界面会关闭；关闭前由仍在前台的设置进程把游戏切回前台，
-    /// 会话进程收到前台变化事件后立刻显示黑边，不必再等用户点一下游戏画面。
-    /// </summary>
-    public static bool BringToForeground(long handle)
+    public static bool IsForeground(long handle) => OverlayNative.GetForegroundWindow() == (nint)handle;
+
+    // 由仍在前台的设置进程交接焦点。验证实际前台窗口，用户切走时立即停止。
+    public static async Task FocusGameAsync(WindowIdentity game, CancellationToken token)
     {
-        var hwnd = (nint)handle;
-        return NativeMethods.IsWindow(hwnd) && NativeMethods.IsWindowVisible(hwnd) && NativeMethods.SetForegroundWindow(hwnd);
+        var hwnd = (nint)game.Handle;
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            if (attempt > 0) await Task.Delay(60 * attempt, token);
+            var current = OverlayNative.GetForegroundWindow();
+            if (current == hwnd || !NativeMethods.IsWindowVisible(hwnd) || NativeMethods.IsIconic(hwnd) ||
+                !DesktopCatalog.Matches(game)) return;
+            NativeMethods.GetWindowThreadProcessId(current, out var pid);
+            if (current != 0 && pid != Environment.ProcessId && pid != game.ProcessId &&
+                current != NativeMethods.GetShellWindow()) return;
+            NativeMethods.SetForegroundWindow(hwnd);
+            if (IsForeground(game.Handle)) return;
+        }
     }
 
     // These methods execute only inside a time-bounded child process. Some foreign-window

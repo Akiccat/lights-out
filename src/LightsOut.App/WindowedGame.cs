@@ -167,11 +167,12 @@ internal static class WindowedGame
         Process? game = null;
         WindowInfo? previous = null;
         var since = TimeSpan.Zero;
+        int probeMs = 400;
         try
         {
             while (timer.Elapsed < TimeSpan.FromSeconds(90))
             {
-                await Task.Delay(400, token);
+                await Task.Delay(probeMs, token);
                 if (game == null)
                 {
                     game = FindRunning(path);
@@ -179,6 +180,8 @@ internal static class WindowedGame
                 }
                 if (game.HasExited) throw new InvalidOperationException("游戏在创建稳定窗口前退出，未应用关灯。");
                 var window = MainWindowOf(game);
+                bool matches = window != null && window.ClientArea.Width == target.Width && window.ClientArea.Height == target.Height;
+                probeMs = matches ? 120 : 400;
                 if (window == null || previous?.Identity != window.Identity || previous.ClientArea != window.ClientArea ||
                     previous.IsFullscreen != window.IsFullscreen || previous.IsMaximized != window.IsMaximized)
                 {
@@ -187,8 +190,10 @@ internal static class WindowedGame
                     continue;
                 }
                 // 启动画面可能先使用桌面尺寸，给引擎留出重建窗口和切换分辨率的时间。
-                var matches = window.ClientArea.Width == target.Width && window.ClientArea.Height == target.Height;
-                if (timer.Elapsed - since >= TimeSpan.FromSeconds(matches ? 2 : 10)) return window;
+                int settleMs = matches ? 2_000 : 10_000;
+                if (matches && !window.IsFullscreen && WindowController.IsForeground(window.Identity.Handle))
+                    settleMs = 360;
+                if (timer.Elapsed - since >= TimeSpan.FromMilliseconds(settleMs)) return window;
             }
             throw new TimeoutException("90 秒内未检测到游戏主窗口。若游戏使用独立启动器，请直接选择已运行的游戏窗口。");
         }
