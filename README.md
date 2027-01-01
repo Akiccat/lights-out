@@ -2,7 +2,7 @@
 
 Windows 游戏显示区域管理工具。在真实显示器中调整游戏原窗口的大小和位置，用纯黑填充外围，形成小屏或超宽屏观感。
 
-[下载 Lights Out v0.5.2（Windows 11 x64）](https://github.com/Akiccat/lights-out/releases/download/v0.5.2/LightsOut-0.5.2-win-x64.zip)。完整解压后双击 `LightsOut.exe`，允许管理员权限，选择游戏、显示器和画面尺寸。拖动预览或使用九宫格调整位置，底部刻度指示左右位置，右侧刻度指示上下位置。关灯后按 **Ctrl+F10** 恢复游戏窗口并返回设置。[便携版使用说明](docs/portable.md)
+[下载 Lights Out v0.5.3（Windows 11 x64）](https://github.com/Akiccat/lights-out/releases/download/v0.5.3/LightsOut-0.5.3-win-x64.zip)。完整解压后双击 `LightsOut.exe`，允许管理员权限，选择游戏、显示器和画面尺寸。拖动预览或使用九宫格调整位置，底部星标指示左右位置，两侧指针指示上下位置。关灯后按 **Ctrl+F10** 恢复游戏窗口并返回设置。[便携版使用说明](docs/portable.md)
 
 显示器工具（连接 REDMI 智能显示器、画质与游戏设置、遥控器等）已拆分为独立项目：[Akiccat/monitor-tools](https://github.com/Akiccat/monitor-tools)。本仓库只负责窗口缩放与关灯，不再包含电视端 APK、jar 与 ADB 组件。
 

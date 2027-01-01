@@ -14,9 +14,9 @@ public sealed partial class PreviewScene : UserControl
     private readonly Storyboard pulse = new();
     private readonly Storyboard travel = new();
     private bool active, dragging;
-    private double targetAngle, targetElevation;
+    private double targetAngle, positionY = .5;
 
-    internal ImageSource MarkerSource { set => Marker.Source = VerticalMarker.Source = value; }
+    internal ImageSource MarkerSource { set => Marker.Source = value; }
 
     public PreviewScene()
     {
@@ -28,13 +28,12 @@ public sealed partial class PreviewScene : UserControl
             MainWindow.AddTween(settle, Corners.RenderTransform, axis, .91, 1, 310);
             MainWindow.AddTween(settle, Inches.RenderTransform, axis, .94, 1, 235);
             MainWindow.AddTween(pulse, Marker.RenderTransform, axis, .88, 1.08, 1650);
-            MainWindow.AddTween(pulse, VerticalMarker.RenderTransform, axis, .88, 1.08, 1650);
         }
         pulse.AutoReverse = true;
         pulse.RepeatBehavior = RepeatBehavior.Forever;
         MainWindow.AddTween(settle, Inches, "Opacity", .45, 1, 210);
         MainWindow.AddTween(settle, PositionScale.RenderTransform, "Y", 6, 0, 365);
-        MainWindow.AddTween(settle, VerticalScale.RenderTransform, "X", 4, 0, 365);
+        MainWindow.AddTween(settle, VerticalScale, "Opacity", .45, 1, 235);
         Loaded += (_, _) => Calibrate();
         Unloaded += (_, _) => SetActive(false);
     }
@@ -63,16 +62,16 @@ public sealed partial class PreviewScene : UserControl
     {
         // Follow the pointer directly while dragging. Ease between discrete alignments.
         var angle = (x - .5) * 36;
-        var elevation = (.5 - y) * 36;
-        if (targetAngle == angle && targetElevation == elevation) return;
-        var (start, startElevation) = (Bearing.Angle, Elevation.Angle);
+        if (targetAngle == angle && positionY == y) return;
+        var (start, startElevation) = (Bearing.Angle, Elevation.Y);
         travel.Stop();
         Bearing.Angle = targetAngle = angle;
-        Elevation.Angle = targetElevation = elevation;
+        positionY = y;
+        Elevation.Y = (positionY - .5) * VerticalScale.Height;
         if (!active || dragging || !settings.AnimationsEnabled) return;
         travel.Children.Clear();
         MainWindow.AddTween(travel, Bearing, "Angle", start, angle, 300);
-        MainWindow.AddTween(travel, Elevation, "Angle", startElevation, elevation, 300);
+        MainWindow.AddTween(travel, Elevation, "Y", startElevation, Elevation.Y, 300);
         travel.Begin();
     }
 
@@ -96,12 +95,14 @@ public sealed partial class PreviewScene : UserControl
         Corners.Visibility = width >= 60 && height >= 55 ? Visibility.Visible : Visibility.Collapsed;
         Readout.Visibility = width >= 46 && height >= 24 ? Visibility.Visible : Visibility.Collapsed;
         var offset = showScale ? PositionScale.Height * .58 : 0;
-        // Center the vertical dial on the number when there is room. Keep the
-        // endpoints clear of the corner marks on shallower, ultrawide pictures.
-        var rise = Math.Clamp(height - 110, 0, offset);
-        VerticalScale.Margin = new Thickness(0, 26, 4, 26 + rise);
-        VerticalScale.Height = Math.Clamp(height - 52 - rise, 0, 112);
-        var inset = showScale ? 12 + VerticalScale.Height * 26 / 104 : 12;
+        // Keep the end ticks clear of the corners, even on ultrawide presets.
+        travel.Stop();
+        VerticalScale.Margin = new Thickness(9, 0, 9, offset);
+        VerticalScale.Height = Math.Clamp(height - 54 - offset, 0, 96);
+        MinorTicks.Height = VerticalScale.Height * 2 / 3;
+        MinorTicks.Visibility = VerticalScale.Height >= 36 ? Visibility.Visible : Visibility.Collapsed;
+        Elevation.Y = (positionY - .5) * VerticalScale.Height;
+        var inset = showScale ? 29 : 12;
         Readout.Margin = new Thickness(inset, 0, inset, offset);
         var ruleHeight = height + offset - 2 * (PositionScale.Height + 10);
         VerticalRules.Visibility = showScale && ruleHeight >= 56 ? Visibility.Visible : Visibility.Collapsed;
